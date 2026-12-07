@@ -1,12 +1,11 @@
 // ============================================================================
-// Roamly v35.2 — Main Application Shell
-// Wires Night-Flight Dark Mode, Trip Health Diagnostics Pill & 1-Click Fix
-// Modal, Live ECB FX & Open-Meteo Weather Sync, 1-Click Shareable Trip Links,
-// Dynamic City Builder, Passport 6-Month Guard, Bag Sorter & 2-Column Co-Pilot
-// File: src/App.jsx
+// Roamly v35.3 — Main Application Shell
+// Vote-Free UI + Google Sign-In Profiles + Live Real-Time Shared Cloud Trips
+// + All v35.2 Features (Maps, Dark Mode, Health Pill, Live FX/Weather, 6 Add-Ons)
+// File: src/App.tsx (or src/App.jsx)
 // ============================================================================
 
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
   Compass,
   MapPin,
@@ -34,6 +33,8 @@ import {
   AlertTriangle,
   ArrowRight,
   RefreshCw,
+  Cloud,
+  LogIn,
 } from 'lucide-react';
 import {
   STORAGE_KEY,
@@ -62,6 +63,18 @@ import {
   readSharedTripFromHash,
   computeTripHealthAlerts,
 } from './utils/liveApis';
+import {
+  subscribeToAuth,
+  signInWithGoogleAccount,
+  signOutGoogleAccount,
+  subscribeToUserTrips,
+  createSharedCloudTrip,
+  joinSharedCloudTrip,
+  pushCloudTripUpdate,
+  subscribeToSharedTrip,
+  readCloudTripCodeFromUrl,
+  buildCloudInviteUrl,
+} from './utils/cloudSync';
 import { AppErrorBoundary, ModalShell } from './components/UiPrimitives';
 
 import TripTab from './tabs/TripTab';
@@ -97,8 +110,10 @@ import {
   SerendipityModal,
   TripWrappedModal,
 } from './modals/UltimateCoPilotModals';
+import AccountAndSyncModal from './modals/AccountAndSyncModal';
 
 const DARK_MODE_KEY = 'roamly_dark_mode';
+const CLOUD_TRIP_KEY = 'roamly_active_cloud_trip';
 
 const MAIN_TABS = [
   { id: 'trip', label: 'Trip', icon: MapPin },
@@ -119,10 +134,6 @@ const ADDON_LABELS = {
   photo: 'Photography & Drone Rules',
 };
 
-/**
- * Safely hydrates saved v33, v34, v35, or shared-link state into v35.2 shape
- * so new fields (budgetCapUSD, packingBags, passportExpiry, ktn, etaStatus) exist.
- */
 const hydrateSavedState = (parsed) => {
   const base = createInitialState();
   if (!parsed || !Array.isArray(parsed.days) || !Array.isArray(parsed.cities)) {
@@ -139,10 +150,7 @@ const hydrateSavedState = (parsed) => {
     photo: { ...defaults.photo, ...(savedCare.photo || {}) },
   };
 
-  // Backfill Passport/KTN/Seat/ETA defaults onto existing Alex/Jordan profiles if absent
-  const baseTravelerById = Object.fromEntries(
-    base.travelers.map((t) => [t.id, t])
-  );
+  const baseTravelerById = Object.fromEntries(base.travelers.map((t) => [t.id, t]));
   const mergedTravelers = (parsed.travelers || base.travelers).map((t) => {
     const seed = baseTravelerById[t.id] || {};
     return {
@@ -154,7 +162,7 @@ const hydrateSavedState = (parsed) => {
     };
   });
 
-  const { infantMode: _legacyInfant, ...cleanParsed } = parsed;
+  const { infantMode: _legacyInfant, votes: _legacyVotes, ...cleanParsed } = parsed;
   return {
     ...base,
     ...cleanParsed,
@@ -165,9 +173,7 @@ const hydrateSavedState = (parsed) => {
     stopStatuses: { ...base.stopStatuses, ...(parsed.stopStatuses || {}) },
     memories: { ...base.memories, ...(parsed.memories || {}) },
     packingBags: { ...(parsed.packingBags || {}) },
-    delayLogs: Array.isArray(parsed.delayLogs)
-      ? parsed.delayLogs
-      : base.delayLogs,
+    delayLogs: Array.isArray(parsed.delayLogs) ? parsed.delayLogs : base.delayLogs,
   };
 };
 
@@ -175,13 +181,11 @@ function RoamlyMain() {
   const [loadedFromShare, setLoadedFromShare] = useState(false);
 
   const [state, setState] = useState(() => {
-    // 1. Check for a 1-Click Shareable Trip Link in the URL hash first!
     const shared = readSharedTripFromHash();
     if (shared) {
       setTimeout(() => setLoadedFromShare(true), 0);
       return hydrateSavedState(shared);
     }
-    // 2. Otherwise restore from localStorage
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
       if (saved) return hydrateSavedState(JSON.parse(saved));
@@ -190,6 +194,27 @@ function RoamlyMain() {
     }
     return createInitialState();
   });
+
+  // Google Account & Real-Time Cloud Sync State (v35.3)
+  const [cloudUser, setCloudUser] = useState(null);
+  const [authBusy, setAuthBusy] = useState(false);
+  const [activeCloudTripId, setActiveCloudTripId] = useState(() => {
+    try {
+      return localStorage.getItem(CLOUD_TRIP_KEY) || null;
+    } catch (_err) {
+      return null;
+    }
+  });
+  const [cloudMeta, setCloudMeta] = useState({ collaborators: [], lastEditedBy: null });
+  const [myCloudTrips, setMyCloudTrips] = useState([]);
+  const [syncStatus, setSyncStatus] = useState('Local');
+  const [accountModalOpen, setAccountModalOpen] = useState(false);
+  const [pendingInviteCode, setPendingInviteCode] = useState(() =>
+    readCloudTripCodeFromUrl()
+  );
+
+  // Prevents echoing incoming remote cloud snapshots right back to Firestore
+  const suppressNextCloudPushRef = useRef(false);
 
   // Night-Flight Dark Mode
   const [darkMode, setDarkMode] = useState(() => {
@@ -214,17 +239,24 @@ function RoamlyMain() {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
       setLastSavedAt(
-        new Date().toLocaleTimeString([], {
-          hour: 'numeric',
-          minute: '2-digit',
-        })
+        new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
       );
     } catch (_err) {
       // ignore quota errors
     }
   }, [state]);
 
-  // Live Open APIs Sync State (Frankfurter ECB FX + Open-Meteo Weather)
+  // Persist activeCloudTripId locally
+  useEffect(() => {
+    try {
+      if (activeCloudTripId) localStorage.setItem(CLOUD_TRIP_KEY, activeCloudTripId);
+      else localStorage.removeItem(CLOUD_TRIP_KEY);
+    } catch (_err) {
+      // ignore storage errors
+    }
+  }, [activeCloudTripId]);
+
+  // Live Open APIs Sync State
   const [liveSync, setLiveSync] = useState({
     syncing: false,
     fxLive: false,
@@ -235,15 +267,12 @@ function RoamlyMain() {
   });
 
   const care = state.careAddOns || {};
-  const activeAddOnsCount = Object.values(care).filter(
-    (c) => c?.enabled
-  ).length;
+  const activeAddOnsCount = Object.values(care).filter((c) => c?.enabled).length;
 
   // Navigation & Live Controls
   const [activeTab, setActiveTab] = useState('itinerary');
   const [hubSubTab, setHubSubTab] = useState('accounts');
   const [selectedDayId, setSelectedDayId] = useState('d2');
-  const [activeVoter, setActiveVoter] = useState('t_alex');
   const [liveMode, setLiveMode] = useState(false);
   const [toast, setToast] = useState(null);
   const [bookingQueue, setBookingQueue] = useState([]);
@@ -256,7 +285,7 @@ function RoamlyMain() {
   const [dominoUndo, setDominoUndo] = useState(null);
   const [dominoAlert, setDominoAlert] = useState(null);
 
-  // Core Modals
+  // Modals
   const [airportNavOpen, setAirportNavOpen] = useState(false);
   const [hubEditModal, setHubEditModal] = useState(null);
   const [hotelSwapCityId, setHotelSwapCityId] = useState(null);
@@ -272,7 +301,6 @@ function RoamlyMain() {
   const [quickExpenseOpen, setQuickExpenseOpen] = useState(false);
   const [fabOpen, setFabOpen] = useState(false);
 
-  // v35 + v35.2 Co-Pilot & Diagnostics Modals
   const [emergencyVaultOpen, setEmergencyVaultOpen] = useState(false);
   const [chefCardOpen, setChefCardOpen] = useState(false);
   const [flightDelayOpen, setFlightDelayOpen] = useState(false);
@@ -286,7 +314,168 @@ function RoamlyMain() {
     setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 3400);
   }, []);
 
-  // Announce if loaded from a shared URL link
+  // 1. Subscribe to Google Auth state
+  useEffect(() => {
+    return subscribeToAuth((user) => {
+      setCloudUser(user);
+      if (!user) {
+        setMyCloudTrips([]);
+        setSyncStatus('Local');
+      }
+    });
+  }, []);
+
+  // 2. Subscribe to signed-in user's list of cloud trips
+  useEffect(() => {
+    if (!cloudUser?.uid) return undefined;
+    return subscribeToUserTrips(cloudUser.uid, (trips) => {
+      setMyCloudTrips(trips);
+    });
+  }, [cloudUser?.uid]);
+
+  // 3. Auto-handle `?trip=ROAM-XXXX` invite links
+  useEffect(() => {
+    if (!pendingInviteCode) return;
+    if (!cloudUser) {
+      setAccountModalOpen(true);
+      showToast(`Sign in with Google to join shared trip ${pendingInviteCode}!`);
+      return;
+    }
+    let cancelled = false;
+    setAuthBusy(true);
+    joinSharedCloudTrip(cloudUser, pendingInviteCode)
+      .then((res) => {
+        if (cancelled) return;
+        suppressNextCloudPushRef.current = true;
+        if (res.tripData) setState(hydrateSavedState(res.tripData));
+        setActiveCloudTripId(res.tripId);
+        setCloudMeta({
+          collaborators: res.collaborators || [],
+          lastEditedBy: res.lastEditedBy || null,
+        });
+        setSyncStatus('Synced');
+        setPendingInviteCode(null);
+        try {
+          window.history.replaceState(null, '', window.location.pathname);
+        } catch (_err) {
+          // ignore sandboxed history
+        }
+        showToast(`Joined shared cloud trip ${res.tripId}!`);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          showToast(err?.message || 'Could not join shared trip.');
+          setPendingInviteCode(null);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setAuthBusy(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [pendingInviteCode, cloudUser, showToast]);
+
+  // 4. Subscribe to live real-time changes on the active shared cloud trip
+  useEffect(() => {
+    if (!cloudUser || !activeCloudTripId) return undefined;
+    setSyncStatus('Live');
+    return subscribeToSharedTrip(
+      activeCloudTripId,
+      (payload) => {
+        setCloudMeta({
+          collaborators: payload.collaborators || [],
+          lastEditedBy: payload.lastEditedBy || null,
+        });
+        if (!payload.isFromSelf && payload.tripData) {
+          suppressNextCloudPushRef.current = true;
+          setState(hydrateSavedState(payload.tripData));
+          setSyncStatus('Live');
+          if (payload.lastEditedBy?.name) {
+            showToast(`Live update from ${payload.lastEditedBy.name}`);
+          }
+        }
+      },
+      () => {
+        setSyncStatus('Offline');
+      }
+    );
+  }, [cloudUser, activeCloudTripId, showToast]);
+
+  // 5. Debounced push of local edits to Cloud Firestore when connected to a shared trip
+  useEffect(() => {
+    if (!cloudUser || !activeCloudTripId) return undefined;
+    if (suppressNextCloudPushRef.current) {
+      suppressNextCloudPushRef.current = false;
+      return undefined;
+    }
+    setSyncStatus('Saving...');
+    const timer = setTimeout(() => {
+      pushCloudTripUpdate(activeCloudTripId, cloudUser, state)
+        .then(() => setSyncStatus('Synced'))
+        .catch(() => setSyncStatus('Offline'));
+    }, 650);
+    return () => clearTimeout(timer);
+  }, [state, cloudUser, activeCloudTripId]);
+
+  // Cloud Account Handlers
+  const handleSignInGoogle = async () => {
+    setAuthBusy(true);
+    try {
+      const user = await signInWithGoogleAccount();
+      showToast(`Welcome, ${user.displayName}!`);
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleSignOutGoogle = async () => {
+    await signOutGoogleAccount();
+    setActiveCloudTripId(null);
+    setCloudMeta({ collaborators: [], lastEditedBy: null });
+    showToast('Signed out — local copy kept safely in your browser');
+  };
+
+  const handleCreateCloudTrip = async () => {
+    if (!cloudUser) return;
+    setAuthBusy(true);
+    try {
+      const tripId = await createSharedCloudTrip(cloudUser, state);
+      setActiveCloudTripId(tripId);
+      setSyncStatus('Synced');
+      showToast(`Saved to Cloud! Invite Code: ${tripId}`);
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleJoinCloudTrip = async (code) => {
+    if (!cloudUser) return;
+    setAuthBusy(true);
+    try {
+      const res = await joinSharedCloudTrip(cloudUser, code);
+      suppressNextCloudPushRef.current = true;
+      if (res.tripData) setState(hydrateSavedState(res.tripData));
+      setActiveCloudTripId(res.tripId);
+      setCloudMeta({
+        collaborators: res.collaborators || [],
+        lastEditedBy: res.lastEditedBy || null,
+      });
+      setSyncStatus('Synced');
+      showToast(`Connected to shared trip ${res.tripId}!`);
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleLeaveCloudTrip = () => {
+    setActiveCloudTripId(null);
+    setCloudMeta({ collaborators: [], lastEditedBy: null });
+    setSyncStatus('Local');
+    showToast('Disconnected from live sync — editing local copy');
+  };
+
+  // Announce if loaded from a static shared URL hash
   useEffect(() => {
     if (loadedFromShare) {
       showToast('Loaded shared trip from link! Your edits auto-save locally.');
@@ -302,7 +491,7 @@ function RoamlyMain() {
   // Live Trip Health Diagnostics Alerts
   const healthAlerts = useMemo(() => computeTripHealthAlerts(state), [state]);
 
-  // Sync Live ECB FX Rates & Open-Meteo Weather (Free, Zero API Keys)
+  // Sync Live ECB FX Rates & Open-Meteo Weather
   const syncLiveData = useCallback(
     async (silent = false) => {
       setLiveSync((prev) => ({ ...prev, syncing: true }));
@@ -351,16 +540,13 @@ function RoamlyMain() {
               .join(' & ')}!`
           );
         } else {
-          showToast(
-            'Offline mode — using built-in Scotland seasonal weather & baseline FX.'
-          );
+          showToast('Offline mode — using built-in Scotland seasonal weather & baseline FX.');
         }
       }
     },
     [state.days, showToast]
   );
 
-  // One-time silent live FX sync on startup so exchange rates are always fresh
   useEffect(() => {
     fetchLiveFxRates().then((fxRes) => {
       if (fxRes.live) {
@@ -391,19 +577,23 @@ function RoamlyMain() {
     setState((prev) => ({
       ...prev,
       days: prev.days.map((d) =>
-        d.id === dayId
-          ? { ...d, stops: sortByStartMins(updater(d.stops, d)) }
-          : d
+        d.id === dayId ? { ...d, stops: sortByStartMins(updater(d.stops, d)) } : d
       ),
     }));
   };
 
-  // Copy 1-Click Shareable Trip Link
+  // Copy Live Cloud Invite Link (if synced) or Static Shareable URL
   const handleCopyShareLink = () => {
     try {
-      const url = buildShareableTripUrl(state);
+      const url = activeCloudTripId
+        ? buildCloudInviteUrl(activeCloudTripId)
+        : buildShareableTripUrl(state);
       navigator.clipboard?.writeText(url);
-      showToast('Copied 1-Click Shareable Trip Link to clipboard!');
+      showToast(
+        activeCloudTripId
+          ? `Copied Live Cloud Invite Link (${activeCloudTripId})!`
+          : 'Copied Shareable Trip Link to clipboard!'
+      );
     } catch (_err) {
       showToast('Could not copy link — try JSON Backup instead.');
     }
@@ -417,6 +607,7 @@ function RoamlyMain() {
     dominoAlert,
 
     // Modals & Tool Launchers
+    openAccountModal: () => setAccountModalOpen(true),
     openAirportNav: () => setAirportNavOpen(true),
     openHubEdit: (kind) =>
       setHubEditModal({
@@ -437,8 +628,7 @@ function RoamlyMain() {
     openChefAllergyCard: () => setChefCardOpen(true),
     openFlightDelayShield: () => setFlightDelayOpen(true),
     openTipFxCalc: () => setTipFxOpen(true),
-    openSerendipityModal: (dayId) =>
-      setSerendipityDayId(dayId || selectedDayId),
+    openSerendipityModal: (dayId) => setSerendipityDayId(dayId || selectedDayId),
     openTripWrapped: () => setTripWrappedOpen(true),
     copyShareLink: handleCopyShareLink,
     syncLiveData: () => syncLiveData(false),
@@ -448,20 +638,16 @@ function RoamlyMain() {
     },
     goToCareAddOns: () => {
       setActiveTab('group');
-      showToast(
-        'Toggle any of the 6 Optional Plug-In Add-Ons in the Care Dock'
-      );
+      showToast('Toggle any of the 6 Optional Plug-In Add-Ons in the Care Dock');
     },
 
-    // v35.2 Target Budget Cap
+    // Target Budget Cap
     updateBudgetCap: (capUSD) => {
       setState((prev) => ({ ...prev, budgetCapUSD: Number(capUSD) || 5500 }));
-      showToast(
-        `Updated Target Budget Cap to $${Number(capUSD).toLocaleString()}`
-      );
+      showToast(`Updated Target Budget Cap to $${Number(capUSD).toLocaleString()}`);
     },
 
-    // v35.2 Traveler Passport / KTN / Seat / UK ETA Updater
+    // Traveler Passport / KTN / Seat / UK ETA Updater
     updateTravelerDocs: (travelerId, patch) => {
       setState((prev) => ({
         ...prev,
@@ -471,7 +657,7 @@ function RoamlyMain() {
       }));
     },
 
-    // v35.2 Smart Packing Bag Sorter (Personal Item / Carry-On / Checked)
+    // Smart Packing Bag Sorter
     setPackingBag: (itemId, bagName) => {
       setState((prev) => ({
         ...prev,
@@ -480,13 +666,8 @@ function RoamlyMain() {
       showToast(`Assigned item to ${bagName}`);
     },
 
-    // v35.2 Dynamic City Builder (+ Add City, Reorder ↑/↓, Remove City)
-    addDestinationCity: ({
-      name,
-      nights = 1,
-      hotelId = 'h_kimpton',
-      starterStop,
-    }) => {
+    // Dynamic City Builder (+ Add City, Reorder ↑/↓, Remove City)
+    addDestinationCity: ({ name, nights = 1, hotelId = 'h_kimpton', starterStop }) => {
       const cityId = `c_custom_${Date.now()}`;
       setState((prev) => {
         const finaleIdx = prev.cities.findIndex((c) => c.nights === 0);
@@ -495,38 +676,33 @@ function RoamlyMain() {
         if (finaleIdx >= 0) nextCities.splice(finaleIdx, 0, newCity);
         else nextCities.push(newCity);
 
-        const createdDays = Array.from({ length: Math.max(1, nights) }).map(
-          (_, i) => ({
-            id: `d_${cityId}_${i}_${Date.now()}`,
-            dayNum: 1,
-            date: prev.startDate,
-            cityId,
-            city: name,
-            weather: { condition: 'partly', tempF: 60, rainChance: 30 },
-            stops:
-              i === 0 && starterStop
-                ? [{ id: `s_start_${Date.now()}`, ...starterStop }]
-                : [
-                    {
-                      id: `s_open_${i}_${Date.now()}`,
-                      title: `Flexible Exploration Day in ${name}`,
-                      startTime: '10:30',
-                      durationMins: 90,
-                      costUSD: 0,
-                      note: `Tap "Add & Discover" or "45 Free Mins" to customize your day in ${name}.`,
-                    },
-                  ],
-          })
-        );
+        const createdDays = Array.from({ length: Math.max(1, nights) }).map((_, i) => ({
+          id: `d_${cityId}_${i}_${Date.now()}`,
+          dayNum: 1,
+          date: prev.startDate,
+          cityId,
+          city: name,
+          weather: { condition: 'partly', tempF: 60, rainChance: 30 },
+          stops:
+            i === 0 && starterStop
+              ? [{ id: `s_start_${Date.now()}`, ...starterStop }]
+              : [
+                  {
+                    id: `s_open_${i}_${Date.now()}`,
+                    title: `Flexible Exploration Day in ${name}`,
+                    startTime: '10:30',
+                    durationMins: 90,
+                    costUSD: 0,
+                    note: `Tap "Add & Discover" or "45 Free Mins" to customize your day in ${name}.`,
+                  },
+                ],
+        }));
 
         const nextDays = [...prev.days];
         if (finaleIdx >= 0) {
           const finaleCityId = prev.cities[finaleIdx].id;
-          const finaleDayPos = nextDays.findIndex(
-            (d) => d.cityId === finaleCityId
-          );
-          if (finaleDayPos >= 0)
-            nextDays.splice(finaleDayPos, 0, ...createdDays);
+          const finaleDayPos = nextDays.findIndex((d) => d.cityId === finaleCityId);
+          if (finaleDayPos >= 0) nextDays.splice(finaleDayPos, 0, ...createdDays);
           else nextDays.push(...createdDays);
         } else {
           nextDays.push(...createdDays);
@@ -547,27 +723,20 @@ function RoamlyMain() {
       setState((prev) => {
         const idx = prev.cities.findIndex((c) => c.id === cityId);
         const targetIdx = dir === 'up' ? idx - 1 : idx + 1;
-        if (idx < 0 || targetIdx < 0 || targetIdx >= prev.cities.length)
-          return prev;
-        if (
-          prev.cities[idx].nights === 0 ||
-          prev.cities[targetIdx].nights === 0
-        )
-          return prev;
+        if (idx < 0 || targetIdx < 0 || targetIdx >= prev.cities.length) return prev;
+        if (prev.cities[idx].nights === 0 || prev.cities[targetIdx].nights === 0) return prev;
 
         const nextCities = [...prev.cities];
         const tmp = nextCities[idx];
         nextCities[idx] = nextCities[targetIdx];
         nextCities[targetIdx] = tmp;
 
-        // Reorder day blocks to match the new city order
         const orderedDays = [];
         nextCities.forEach((c) => {
           prev.days.forEach((d) => {
             if (d.cityId === c.id) orderedDays.push(d);
           });
         });
-        // Append any unmapped days safely
         prev.days.forEach((d) => {
           if (!orderedDays.some((od) => od.id === d.id)) orderedDays.push(d);
         });
@@ -599,10 +768,7 @@ function RoamlyMain() {
             date: addDaysISO(prev.startDate, idx),
           }));
 
-        if (
-          nextDays.length > 0 &&
-          !nextDays.some((d) => d.id === selectedDayId)
-        ) {
+        if (nextDays.length > 0 && !nextDays.some((d) => d.id === selectedDayId)) {
           setSelectedDayId(nextDays[0].id);
         }
 
@@ -656,9 +822,7 @@ function RoamlyMain() {
             stops: [
               {
                 id: `s_flex_${Date.now()}`,
-                title: `Open Exploration Day in ${
-                  cityObj.city || cityObj.name
-                }`,
+                title: `Open Exploration Day in ${cityObj.city || cityObj.name}`,
                 startTime: '10:30',
                 durationMins: 90,
                 costUSD: 0,
@@ -686,11 +850,7 @@ function RoamlyMain() {
 
         return { ...prev, cities: nextCities, days: nextDays };
       });
-      showToast(
-        delta > 0
-          ? 'Added 1 extra night & day to itinerary'
-          : 'Removed 1 night from city'
-      );
+      showToast(delta > 0 ? 'Added 1 extra night & day to itinerary' : 'Removed 1 night from city');
     },
 
     // All 6 Optional Plug-In Care Add-Ons Updater
@@ -763,8 +923,7 @@ function RoamlyMain() {
                       startTime: parsed.startTime || '18:30',
                       durationMins: 90,
                       costUSD: Math.round(
-                        (Number(parsed.costUSD) || 0) /
-                          Math.max(1, prev.travelers.length)
+                        (Number(parsed.costUSD) || 0) / Math.max(1, prev.travelers.length)
                       ),
                       note: `Imported via Magic Paste (${parsed.provider} · Conf: ${parsed.code})`,
                     },
@@ -779,18 +938,6 @@ function RoamlyMain() {
           ? `Imported ${parsed.code} to Wallet & added to Itinerary!`
           : `Imported ${parsed.code} to Bookings Wallet!`
       );
-    },
-
-    // Voting
-    castVote: (itemId, dir) => {
-      setState((prev) => {
-        const cur = prev.votes?.[itemId] || {};
-        const nextVal = cur[activeVoter] === dir ? undefined : dir;
-        const nextMap = { ...cur };
-        if (nextVal) nextMap[activeVoter] = nextVal;
-        else delete nextMap[activeVoter];
-        return { ...prev, votes: { ...prev.votes, [itemId]: nextMap } };
-      });
     },
 
     // Cities & Hotels
@@ -808,13 +955,9 @@ function RoamlyMain() {
     assignHotelToCity: (cityId, hotelId) => {
       setState((prev) => ({
         ...prev,
-        cities: prev.cities.map((c) =>
-          c.id === cityId ? { ...c, hotelId } : c
-        ),
+        cities: prev.cities.map((c) => (c.id === cityId ? { ...c, hotelId } : c)),
       }));
-      showToast(
-        `Updated hotel to ${HOTELS_BY_ID[hotelId]?.name || 'selected hotel'}`
-      );
+      showToast(`Updated hotel to ${HOTELS_BY_ID[hotelId]?.name || 'selected hotel'}`);
     },
 
     // Itinerary Stop Editing & Reordering
@@ -834,12 +977,7 @@ function RoamlyMain() {
       updateDayStops(dayId, (stops) =>
         stops.map((s) =>
           s.id === stopId
-            ? {
-                ...s,
-                venueId: v.id,
-                durationMins: v.durationMins,
-                rainSwappedFrom: undefined,
-              }
+            ? { ...s, venueId: v.id, durationMins: v.durationMins, rainSwappedFrom: undefined }
             : s
         )
       );
@@ -919,13 +1057,9 @@ function RoamlyMain() {
     },
     shiftStopToGoldenHour: (dayId, stopId, targetTime) => {
       updateDayStops(dayId, (stops) =>
-        stops.map((s) =>
-          s.id === stopId ? { ...s, startTime: targetTime } : s
-        )
+        stops.map((s) => (s.id === stopId ? { ...s, startTime: targetTime } : s))
       );
-      showToast(
-        `Timed outdoor stop for Golden Hour (${formatTime12(targetTime)})`
-      );
+      showToast(`Timed outdoor stop for Golden Hour (${formatTime12(targetTime)})`);
     },
 
     // Pit-Stop Radar
@@ -938,9 +1072,7 @@ function RoamlyMain() {
         startTime: pitStop.defaultTime || '11:00',
         durationMins: pitStop.durationMins || 25,
         costUSD: 0,
-        note: `${pitStop.type} · +${
-          pitStop.detourMins
-        }m detour · ${pitStop.tags.join(' · ')}`,
+        note: `${pitStop.type} · +${pitStop.detourMins}m detour · ${pitStop.tags.join(' · ')}`,
       };
       updateDayStops(dayId, (stops) => [...stops, newStop]);
       showToast(`Added ${pitStop.name} to Day ${targetDay.dayNum}`);
@@ -957,9 +1089,7 @@ function RoamlyMain() {
       }
       setRainUndo({ dayId, prevStops: day.stops });
       updateDayStops(dayId, () => nextStops);
-      showToast(
-        `Rain-Safe Plan B applied (${swappedCount} outdoor stop swapped indoors)`
-      );
+      showToast(`Rain-Safe Plan B applied (${swappedCount} outdoor stop swapped indoors)`);
     },
     undoRainSafePlan: () => {
       if (!rainUndo) return;
@@ -973,12 +1103,7 @@ function RoamlyMain() {
       const cityObj = state.cities.find((c) => c.id === day1.cityId);
       const hotel = HOTELS_BY_ID[cityObj?.hotelId];
       setJetLagUndo(day1.stops);
-      const gentleStops = buildJetLagDay1(
-        day1,
-        state.arrivalHub,
-        hotel,
-        state.careAddOns
-      );
+      const gentleStops = buildJetLagDay1(day1, state.arrivalHub, hotel, state.careAddOns);
       updateDayStops('d1', () => gentleStops);
       setSelectedDayId('d1');
       setActiveTab('itinerary');
@@ -995,10 +1120,7 @@ function RoamlyMain() {
     pinAndOptimizeRest: (dayId) => {
       const day = state.days.find((d) => d.id === dayId);
       if (!day) return;
-      const { nextStops, adjustedCount } = optimizeStopsAroundRest(
-        day,
-        state.careAddOns
-      );
+      const { nextStops, adjustedCount } = optimizeStopsAroundRest(day, state.careAddOns);
       updateDayStops(dayId, () => nextStops);
       showToast(
         adjustedCount > 0
@@ -1018,22 +1140,14 @@ function RoamlyMain() {
       const day = state.days.find((d) => d.id === dayId);
       if (!day) return;
       setDominoUndo({ dayId, prevStops: day.stops });
-      const { nextStops, risks, shiftedCount } = computeDominoRipple(
-        day,
-        fromIdx,
-        deltaMins
-      );
+      const { nextStops, risks, shiftedCount } = computeDominoRipple(day, fromIdx, deltaMins);
       updateDayStops(dayId, () => nextStops);
       if (risks.length > 0) {
         setDominoAlert({ dayId, risks });
-        showToast(
-          `Shifted ${shiftedCount} stops +${deltaMins}m — ${risks.length} risk flagged!`
-        );
+        showToast(`Shifted ${shiftedCount} stops +${deltaMins}m — ${risks.length} risk flagged!`);
       } else {
         setDominoAlert(null);
-        showToast(
-          `Rippled ${shiftedCount} downstream stop(s) by +${deltaMins}m`
-        );
+        showToast(`Rippled ${shiftedCount} downstream stop(s) by +${deltaMins}m`);
       }
     },
     undoDomino: () => {
@@ -1053,20 +1167,12 @@ function RoamlyMain() {
         updateDayStops(dayId, (stops) =>
           stops.map((s) =>
             s.id === risk.stopId
-              ? {
-                  ...s,
-                  durationMins: Math.max(
-                    30,
-                    depStart - 20 - toMins(s.startTime)
-                  ),
-                }
+              ? { ...s, durationMins: Math.max(30, depStart - 20 - toMins(s.startTime)) }
               : s
           )
         );
       } else if (risk.action === 'push_after_nap') {
-        const restBlock = day.stops.find(
-          (s) => s.anchor === 'nap' || s.anchor === 'rest'
-        );
+        const restBlock = day.stops.find((s) => s.anchor === 'nap' || s.anchor === 'rest');
         const afterRest = restBlock
           ? toMins(restBlock.startTime) + (restBlock.durationMins || 60) + 15
           : 15 * 60;
@@ -1079,18 +1185,13 @@ function RoamlyMain() {
         updateDayStops(dayId, (stops) =>
           stops.map((s) =>
             s.id === risk.stopId
-              ? {
-                  ...s,
-                  durationMins: Math.max(45, (s.durationMins || 75) - 30),
-                }
+              ? { ...s, durationMins: Math.max(45, (s.durationMins || 75) - 30) }
               : s
           )
         );
       }
       setDominoAlert((cur) =>
-        cur
-          ? { ...cur, risks: cur.risks.filter((r) => r.stopId !== risk.stopId) }
-          : null
+        cur ? { ...cur, risks: cur.risks.filter((r) => r.stopId !== risk.stopId) } : null
       );
       showToast('Applied 1-Tap Domino Smart Fix');
     },
@@ -1098,18 +1199,14 @@ function RoamlyMain() {
     // Divide & Conquer Parallel Tracks
     rejoinParallelTrack: (dayId, stopId) => {
       updateDayStops(dayId, (stops) =>
-        stops.map((s) =>
-          s.id === stopId ? { ...s, parallelTrack: undefined } : s
-        )
+        stops.map((s) => (s.id === stopId ? { ...s, parallelTrack: undefined } : s))
       );
       showToast('Rejoined everyone onto a single shared track');
     },
 
     // Booking Queue & Packing / Countdown
     addToBookingQueue: (item) => {
-      setBookingQueue((q) =>
-        q.some((x) => x.id === item.id) ? q : [...q, item]
-      );
+      setBookingQueue((q) => (q.some((x) => x.id === item.id) ? q : [...q, item]));
       showToast(`Added "${item.title}" to Booking Queue`);
     },
     removeFromQueue: (id) => {
@@ -1136,9 +1233,7 @@ function RoamlyMain() {
     removeCustomPackingItem: (id) => {
       setState((prev) => ({
         ...prev,
-        customPackingItems: (prev.customPackingItems || []).filter(
-          (x) => x.id !== id
-        ),
+        customPackingItems: (prev.customPackingItems || []).filter((x) => x.id !== id),
       }));
     },
     toggleCountdownItem: (id) => {
@@ -1155,10 +1250,7 @@ function RoamlyMain() {
     addExpense: (expense) => {
       setState((prev) => ({
         ...prev,
-        expenses: [
-          { id: `ex_${Date.now()}`, ...expense },
-          ...(prev.expenses || []),
-        ],
+        expenses: [{ id: `ex_${Date.now()}`, ...expense }, ...(prev.expenses || [])],
       }));
       showToast(`Logged receipt: ${expense.title}`);
     },
@@ -1184,9 +1276,6 @@ function RoamlyMain() {
         ...prev,
         travelers: prev.travelers.filter((t) => t.id !== id),
       }));
-      if (activeVoter === id && state.travelers[0]) {
-        setActiveVoter(state.travelers[0].id);
-      }
       showToast('Removed traveler from group');
     },
 
@@ -1213,9 +1302,7 @@ function RoamlyMain() {
       if (kind === 'arrival') {
         next.arrivalHub = draft;
         const hub = HUBS_BY_ID[draft.hubId] || TRANSPORT_HUBS[0];
-        const arrDur =
-          (Number(draft.customsMins) || 45) +
-          (Number(draft.transferMins) || 30);
+        const arrDur = (Number(draft.customsMins) || 45) + (Number(draft.transferMins) || 30);
         next.days = prev.days.map((d) =>
           d.id === 'd1'
             ? {
@@ -1282,15 +1369,11 @@ function RoamlyMain() {
     setState((prev) => ({
       ...prev,
       travelers: isEdit
-        ? prev.travelers.map((t) =>
-            t.id === withDocDefaults.id ? withDocDefaults : t
-          )
+        ? prev.travelers.map((t) => (t.id === withDocDefaults.id ? withDocDefaults : t))
         : [...prev.travelers, withDocDefaults],
     }));
     showToast(
-      isEdit
-        ? `Updated ${travelerObj.name}'s profile`
-        : `Added ${travelerObj.name} to trip`
+      isEdit ? `Updated ${travelerObj.name}'s profile` : `Added ${travelerObj.name} to trip`
     );
   };
 
@@ -1298,10 +1381,7 @@ function RoamlyMain() {
     const shiftMins = Math.round((Number(logEntry.delayHours) || 1) * 60);
     setState((prev) => ({
       ...prev,
-      delayLogs: [
-        { id: `dl_${Date.now()}`, ...logEntry },
-        ...(prev.delayLogs || []),
-      ],
+      delayLogs: [{ id: `dl_${Date.now()}`, ...logEntry }, ...(prev.delayLogs || [])],
       arrivalHub: {
         ...prev.arrivalHub,
         landingTime: fromMins(toMins(prev.arrivalHub.landingTime) + shiftMins),
@@ -1314,10 +1394,7 @@ function RoamlyMain() {
                 d.stops.map((s) =>
                   s.anchor === 'checkin'
                     ? s
-                    : {
-                        ...s,
-                        startTime: fromMins(toMins(s.startTime) + shiftMins),
-                      }
+                    : { ...s, startTime: fromMins(toMins(s.startTime) + shiftMins) }
                 )
               ),
             }
@@ -1326,9 +1403,7 @@ function RoamlyMain() {
     }));
     setSelectedDayId('d1');
     setActiveTab('itinerary');
-    showToast(
-      `Logged ${logEntry.region} delay proof & rippled Day 1 by +${shiftMins}m!`
-    );
+    showToast(`Logged ${logEntry.region} delay proof & rippled Day 1 by +${shiftMins}m!`);
   };
 
   const handleAddSerendipityGem = (dayId, gem) => {
@@ -1355,11 +1430,7 @@ function RoamlyMain() {
         note: `${gem.category} (${gem.walkMins}m away) · ${gem.note}`,
       },
     ]);
-    showToast(
-      `Dropped "${gem.name}" into Day ${day.dayNum} at ${formatTime12(
-        targetTime
-      )}!`
-    );
+    showToast(`Dropped "${gem.name}" into Day ${day.dayNum} at ${formatTime12(targetTime)}!`);
   };
 
   const handleQuickSearchSelect = (payload) => {
@@ -1431,18 +1502,24 @@ function RoamlyMain() {
                     Roamly
                   </span>
                   <span className="px-2 py-0.5 rounded-full bg-gradient-to-r from-[#16322B] to-[#C85A32] text-white text-[10px] font-extrabold">
-                    v35.2
+                    v35.3
                   </span>
                 </div>
-                <div className="text-[11px] font-semibold text-[#6B726E]">
-                  {state.tripTitle}
+                <div className="text-[11px] font-semibold text-[#6B726E] flex items-center gap-1.5">
+                  <span>{state.tripTitle}</span>
+                  {activeCloudTripId && (
+                    <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded bg-emerald-100 text-emerald-900 font-mono text-[9px] font-extrabold">
+                      <Cloud className="h-2.5 w-2.5" />
+                      {activeCloudTripId}
+                    </span>
+                  )}
                 </div>
               </div>
             </div>
 
             {/* Right Utility Controls */}
             <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-              {/* NEW v35.2: Trip Health Diagnostics Attention Pill */}
+              {/* Trip Health Diagnostics Pill */}
               <button
                 type="button"
                 onClick={() => setHealthModalOpen(true)}
@@ -1456,9 +1533,7 @@ function RoamlyMain() {
                 <Activity className="h-3.5 w-3.5 text-[#C85A32]" />
                 <span>
                   {healthAlerts.length > 0
-                    ? `${healthAlerts.length} Alert${
-                        healthAlerts.length > 1 ? 's' : ''
-                      }`
+                    ? `${healthAlerts.length} Alert${healthAlerts.length > 1 ? 's' : ''}`
                     : 'Healthy ✓'}
                 </span>
               </button>
@@ -1476,27 +1551,13 @@ function RoamlyMain() {
               >
                 {activeAddOnsCount > 0 ? (
                   <>
-                    {care.mobility?.enabled && (
-                      <Accessibility className="h-3.5 w-3.5 text-sky-700" />
-                    )}
-                    {care.infant?.enabled && (
-                      <Baby className="h-3.5 w-3.5 text-[#C85A32]" />
-                    )}
-                    {care.pet?.enabled && (
-                      <Heart className="h-3.5 w-3.5 text-emerald-700" />
-                    )}
-                    {care.dietary?.enabled && (
-                      <Utensils className="h-3.5 w-3.5 text-rose-700" />
-                    )}
-                    {care.ev?.enabled && (
-                      <BatteryCharging className="h-3.5 w-3.5 text-teal-700" />
-                    )}
-                    {care.photo?.enabled && (
-                      <Camera className="h-3.5 w-3.5 text-indigo-700" />
-                    )}
-                    <span className="hidden sm:inline">
-                      {activeAddOnsCount} ON
-                    </span>
+                    {care.mobility?.enabled && <Accessibility className="h-3.5 w-3.5 text-sky-700" />}
+                    {care.infant?.enabled && <Baby className="h-3.5 w-3.5 text-[#C85A32]" />}
+                    {care.pet?.enabled && <Heart className="h-3.5 w-3.5 text-emerald-700" />}
+                    {care.dietary?.enabled && <Utensils className="h-3.5 w-3.5 text-rose-700" />}
+                    {care.ev?.enabled && <BatteryCharging className="h-3.5 w-3.5 text-teal-700" />}
+                    {care.photo?.enabled && <Camera className="h-3.5 w-3.5 text-indigo-700" />}
+                    <span className="hidden sm:inline">{activeAddOnsCount} ON</span>
                   </>
                 ) : (
                   <>
@@ -1506,11 +1567,11 @@ function RoamlyMain() {
                 )}
               </button>
 
-              {/* Live FX & Weather Sync Button */}
+              {/* Live FX & Weather Sync */}
               <button
                 type="button"
                 onClick={() => syncLiveData(false)}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-[#E7E1D6] bg-[#FAF8F4] hover:border-[#16322B] text-xs font-extrabold text-[#16322B]"
+                className="inline-flex items-center gap-1 px-2 py-1.5 rounded-xl border border-[#E7E1D6] bg-[#FAF8F4] hover:border-[#16322B] text-xs font-extrabold text-[#16322B]"
                 title="Sync Free Live ECB Exchange Rates & Open-Meteo Weather"
               >
                 <RefreshCw
@@ -1518,10 +1579,9 @@ function RoamlyMain() {
                     liveSync.syncing ? 'animate-spin' : ''
                   }`}
                 />
-                <span className="hidden lg:inline">Live Sync</span>
               </button>
 
-              {/* 1-Tap Offline Emergency SOS Vault */}
+              {/* Offline Emergency SOS Vault */}
               <button
                 type="button"
                 onClick={() => setEmergencyVaultOpen(true)}
@@ -1536,10 +1596,10 @@ function RoamlyMain() {
               <button
                 type="button"
                 onClick={() => setQuickSearchOpen(true)}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-[#E7E1D6] bg-[#FAF8F4] hover:border-[#16322B] text-xs font-bold text-[#16322B]"
+                className="inline-flex items-center gap-1 px-2 py-1.5 rounded-xl border border-[#E7E1D6] bg-[#FAF8F4] hover:border-[#16322B] text-xs font-bold text-[#16322B]"
               >
                 <Search className="h-3.5 w-3.5 text-[#C85A32]" />
-                <kbd className="px-1.5 py-0.5 rounded bg-white border border-[#E7E1D6] text-[10px] font-extrabold">
+                <kbd className="hidden sm:inline px-1 py-0.5 rounded bg-white border border-[#E7E1D6] text-[10px] font-extrabold">
                   ⌘K
                 </kbd>
               </button>
@@ -1548,7 +1608,7 @@ function RoamlyMain() {
               <button
                 type="button"
                 onClick={() => setLiveMode((m) => !m)}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-extrabold border transition ${
+                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-extrabold border transition ${
                   liveMode
                     ? 'bg-[#C85A32] text-white border-[#C85A32] shadow-sm'
                     : 'bg-[#FAF8F4] text-[#16322B] border-[#E7E1D6]'
@@ -1561,26 +1621,20 @@ function RoamlyMain() {
               {/* Currency Selector */}
               <select
                 value={state.currency}
-                onChange={(e) =>
-                  setState((prev) => ({ ...prev, currency: e.target.value }))
-                }
+                onChange={(e) => setState((prev) => ({ ...prev, currency: e.target.value }))}
                 className="px-2 py-1.5 rounded-xl border border-[#E7E1D6] bg-[#FAF8F4] text-xs font-extrabold text-[#16322B]"
               >
-                <option value="USD">USD ($)</option>
-                <option value="GBP">GBP (£)</option>
-                <option value="EUR">EUR (€)</option>
+                <option value="USD">USD</option>
+                <option value="GBP">GBP</option>
+                <option value="EUR">EUR</option>
               </select>
 
-              {/* NEW v35.2: Night-Flight Dark Mode Toggle */}
+              {/* Night-Flight Dark Mode Toggle */}
               <button
                 type="button"
                 onClick={() => setDarkMode((d) => !d)}
                 className="p-1.5 rounded-xl border border-[#E7E1D6] bg-[#FAF8F4] hover:border-[#16322B] text-[#16322B]"
-                title={
-                  darkMode
-                    ? 'Switch to Light Mode'
-                    : 'Switch to Night-Flight Dark Mode'
-                }
+                title={darkMode ? 'Switch to Light Mode' : 'Switch to Night-Flight Dark Mode'}
               >
                 {darkMode ? (
                   <Sun className="h-4 w-4 text-amber-400" />
@@ -1589,14 +1643,59 @@ function RoamlyMain() {
                 )}
               </button>
 
-              {/* Save / JSON Backup */}
+              {/* JSON Backup */}
               <button
                 type="button"
                 onClick={() => setBackupOpen(true)}
-                className="inline-flex items-center gap-1 px-2 py-1.5 rounded-xl border border-[#E7E1D6] bg-white hover:bg-[#FAF8F4] text-[11px] font-bold text-emerald-800"
+                className="p-1.5 rounded-xl border border-[#E7E1D6] bg-white hover:bg-[#FAF8F4] text-emerald-800"
                 title={`Auto-saved at ${lastSavedAt}`}
               >
                 <Save className="h-3.5 w-3.5" />
+              </button>
+
+              {/* NEW v35.3: Google Sign-In Profile & Live Cloud Sync Button */}
+              <button
+                type="button"
+                onClick={() => setAccountModalOpen(true)}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-extrabold transition ${
+                  cloudUser
+                    ? 'bg-emerald-50 border-emerald-300 text-emerald-950 hover:bg-emerald-100'
+                    : 'bg-[#16322B] border-[#16322B] text-white hover:bg-[#1E443B] shadow-sm'
+                }`}
+                title={
+                  cloudUser
+                    ? `Signed in as ${cloudUser.displayName} (${syncStatus})`
+                    : 'Sign in with Google for live shared cloud trips'
+                }
+              >
+                {cloudUser ? (
+                  <>
+                    {cloudUser.photoURL ? (
+                      <img
+                        src={cloudUser.photoURL}
+                        alt={cloudUser.displayName}
+                        className="h-4 w-4 rounded-full object-cover"
+                      />
+                    ) : (
+                      <span className="h-4 w-4 rounded-full bg-[#16322B] text-white text-[9px] flex items-center justify-center">
+                        {(cloudUser.displayName || 'R').slice(0, 1).toUpperCase()}
+                      </span>
+                    )}
+                    <span className="hidden sm:inline max-w-[90px] truncate">
+                      {cloudUser.displayName.split(' ')[0]}
+                    </span>
+                    <span
+                      className={`h-2 w-2 rounded-full ${
+                        activeCloudTripId ? 'bg-emerald-500' : 'bg-amber-400'
+                      }`}
+                    />
+                  </>
+                ) : (
+                  <>
+                    <LogIn className="h-3.5 w-3.5 text-amber-300" />
+                    <span>Sign In</span>
+                  </>
+                )}
               </button>
             </div>
           </div>
@@ -1627,20 +1726,13 @@ function RoamlyMain() {
       </header>
 
       {/* ACTIVE SCREEN CONTENT */}
-      <main
-        className="max-w-6xl mx-auto px-3 sm:px-6 py-5"
-        data-fx={liveSync.fxTick}
-      >
-        {activeTab === 'trip' && (
-          <TripTab state={state} activeVoter={activeVoter} actions={actions} />
-        )}
+      <main className="max-w-6xl mx-auto px-3 sm:px-6 py-5" data-fx={liveSync.fxTick}>
+        {activeTab === 'trip' && <TripTab state={state} actions={actions} />}
         {activeTab === 'itinerary' && (
           <ItineraryTab
             state={state}
             selectedDayId={selectedDayId}
             setSelectedDayId={setSelectedDayId}
-            activeVoter={activeVoter}
-            setActiveVoter={setActiveVoter}
             liveMode={liveMode}
             setLiveMode={setLiveMode}
             highlightedStopId={highlightedStopId}
@@ -1653,7 +1745,6 @@ function RoamlyMain() {
             state={state}
             hubSubTab={hubSubTab}
             setHubSubTab={setHubSubTab}
-            activeVoter={activeVoter}
             bookingQueue={bookingQueue}
             actions={actions}
           />
@@ -1665,8 +1756,9 @@ function RoamlyMain() {
         {activeTab === 'group' && (
           <GroupTab
             state={state}
-            activeVoter={activeVoter}
-            setActiveVoter={setActiveVoter}
+            cloudUser={cloudUser}
+            activeCloudTripId={activeCloudTripId}
+            cloudMeta={cloudMeta}
             actions={actions}
           />
         )}
@@ -1715,7 +1807,25 @@ function RoamlyMain() {
         onSyncLive={() => syncLiveData(false)}
       />
 
-      {/* NEW v35.2: TRIP HEALTH DIAGNOSTICS CHECKLIST MODAL */}
+      {/* GOOGLE ACCOUNT & LIVE CLOUD SYNC MODAL */}
+      <AccountAndSyncModal
+        open={accountModalOpen}
+        onClose={() => setAccountModalOpen(false)}
+        user={cloudUser}
+        activeCloudTripId={activeCloudTripId}
+        cloudMeta={cloudMeta}
+        myCloudTrips={myCloudTrips}
+        authBusy={authBusy}
+        syncStatus={syncStatus}
+        onSignInGoogle={handleSignInGoogle}
+        onSignOut={handleSignOutGoogle}
+        onCreateCloudTrip={handleCreateCloudTrip}
+        onJoinCloudTrip={handleJoinCloudTrip}
+        onSwitchCloudTrip={handleJoinCloudTrip}
+        onLeaveCloudTrip={handleLeaveCloudTrip}
+      />
+
+      {/* TRIP HEALTH DIAGNOSTICS CHECKLIST MODAL */}
       <ModalShell
         open={healthModalOpen}
         onClose={() => setHealthModalOpen(false)}
@@ -1728,11 +1838,11 @@ function RoamlyMain() {
             <div className="rounded-2xl bg-emerald-50 border border-emerald-300 p-6 text-center space-y-2">
               <CheckCircle2 className="h-8 w-8 text-emerald-600 mx-auto" />
               <div className="text-sm font-extrabold text-emerald-950">
-                All Clear! Your Scotland Trip Passed Every Health Check
+                All Clear! Your Trip Passed Every Health Check
               </div>
               <p className="text-xs text-emerald-900">
-                Passports meet the 6-month validity rule, zero schedule
-                conflicts detected, and your budget is within target.
+                Passports meet the 6-month validity rule, zero schedule conflicts detected, and
+                your budget is within target.
               </p>
             </div>
           ) : (
@@ -1749,9 +1859,7 @@ function RoamlyMain() {
                   <div className="flex items-center gap-1.5">
                     <AlertTriangle
                       className={`h-3.5 w-3.5 shrink-0 ${
-                        alert.severity === 'high'
-                          ? 'text-rose-700'
-                          : 'text-amber-700'
+                        alert.severity === 'high' ? 'text-rose-700' : 'text-amber-700'
                       }`}
                     />
                     <span className="px-2 py-0.5 rounded-full bg-white border border-black/10 text-[10px] font-extrabold uppercase text-[#16322B]">
@@ -1761,9 +1869,7 @@ function RoamlyMain() {
                   <div className="text-xs font-extrabold text-[#16322B] mt-1">
                     {alert.title}
                   </div>
-                  <div className="text-[11px] text-[#6B726E]">
-                    {alert.detail}
-                  </div>
+                  <div className="text-[11px] text-[#6B726E]">{alert.detail}</div>
                 </div>
 
                 <div className="flex items-center gap-1.5 shrink-0">
@@ -1832,13 +1938,9 @@ function RoamlyMain() {
         onSave={(id, patch) => {
           setState((prev) => ({
             ...prev,
-            partners: prev.partners.map((p) =>
-              p.id === id ? { ...p, ...patch } : p
-            ),
+            partners: prev.partners.map((p) => (p.id === id ? { ...p, ...patch } : p)),
           }));
-          showToast(
-            patch.connected ? 'Account connected!' : 'Account disconnected'
-          );
+          showToast(patch.connected ? 'Account connected!' : 'Account disconnected');
         }}
       />
 
@@ -1891,7 +1993,7 @@ function RoamlyMain() {
             actions.addWalletItem({
               title: item.title,
               provider: item.provider,
-              code: `RP-${Math.floor(10000 + Math.random() * 90000)}`,
+              code: `RM-${Math.floor(10000 + Math.random() * 90000)}`,
               status: 'Confirmed',
               costUSD: item.costUSD,
             });
@@ -1915,8 +2017,6 @@ function RoamlyMain() {
         onClose={() => setAddStopOpen(false)}
         state={state}
         selectedDayId={selectedDayId}
-        activeVoter={activeVoter}
-        onVote={actions.castVote}
         onAddVenueStop={(dayId, venue, startTime) => {
           updateDayStops(dayId, (stops) => [
             ...stops,
@@ -1986,9 +2086,7 @@ function RoamlyMain() {
         open={chefCardOpen}
         onClose={() => setChefCardOpen(false)}
         state={state}
-        onChangeLanguage={(lang) =>
-          actions.updateCareAddOn('dietary', { language: lang })
-        }
+        onChangeLanguage={(lang) => actions.updateCareAddOn('dietary', { language: lang })}
       />
 
       <FlightDelayShieldModal

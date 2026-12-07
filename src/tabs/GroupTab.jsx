@@ -1,7 +1,7 @@
 // ============================================================================
-// Roamly v35.2 — Upgraded Group Tab
-// Adds Passport 6-Month Validity Guard, Global Entry / KTN, Seat Pref & UK ETA
-// Tracker per Traveler alongside the 6-Accessory Plug-In Care Dock & Voting
+// Roamly v35.3 — Clean, Vote-Free Group Tab
+// Traveler Profiles, Passport 6-Month Guard, KTN/ETA, 6-Accessory Plug-In Care
+// Dock & Live Signed-In Google Collaborators / Cloud Sync Hub
 // File: src/tabs/GroupTab.jsx
 // ============================================================================
 
@@ -18,7 +18,6 @@ import {
   Utensils,
   BatteryCharging,
   Camera,
-  ThumbsUp,
   Clock,
   Sliders,
   CheckCircle2,
@@ -28,20 +27,21 @@ import {
   AlertTriangle,
   FileText,
   Plane,
+  Cloud,
+  CloudUpload,
+  LogIn,
+  Link2,
+  Copy,
+  Check,
 } from 'lucide-react';
 import { formatTime12, formatDateShort } from '../utils/formatters';
-import {
-  INFANT_PRESETS,
-  MOBILITY_PRESETS,
-  HOTELS_BY_ID,
-  VENUES_BY_ID,
-} from '../data/catalog';
+import { INFANT_PRESETS, MOBILITY_PRESETS } from '../data/catalog';
 import {
   EXTRA_ADDON_DEFAULTS,
   CHEF_ALLERGY_TRANSLATIONS,
 } from '../data/ultimateData';
 import { checkPassportValidity } from '../utils/liveApis';
-import { VoteBar } from '../components/UiPrimitives';
+import { buildCloudInviteUrl } from '../utils/cloudSync';
 
 const ALLERGY_OPTIONS = [
   'Vegetarian',
@@ -52,23 +52,19 @@ const ALLERGY_OPTIONS = [
   'Shellfish',
 ];
 
-const SEAT_PREFS = [
-  'Window',
-  'Aisle',
-  'Middle',
-  'Extra Legroom',
-  'Bulkhead / Bassinet',
-];
+const SEAT_PREFS = ['Window', 'Aisle', 'Middle', 'Extra Legroom', 'Bulkhead / Bassinet'];
 const ETA_STATUSES = ['Approved', 'Pending', 'Not Applied'];
 
 export default function GroupTab({
   state,
-  activeVoter,
-  setActiveVoter,
+  cloudUser,
+  activeCloudTripId,
+  cloudMeta,
   actions,
 }) {
   const [openSettings, setOpenSettings] = useState({});
   const [editingDocsId, setEditingDocsId] = useState(null);
+  const [copiedInvite, setCopiedInvite] = useState(false);
 
   const toggleSettings = (key) =>
     setOpenSettings((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -115,37 +111,22 @@ export default function GroupTab({
 
   const toggleAllergyTag = (tag) => {
     const cur = dietary.allergies || [];
-    const next = cur.includes(tag)
-      ? cur.filter((x) => x !== tag)
-      : [...cur, tag];
+    const next = cur.includes(tag) ? cur.filter((x) => x !== tag) : [...cur, tag];
     actions.updateCareAddOn('dietary', { allergies: next });
   };
 
-  // Build vote summary list from hotels and itinerary stops that have votes
-  const votedItems = Object.entries(state.votes || {})
-    .map(([id, map]) => {
-      const ups = Object.values(map).filter((v) => v === 'up').length;
-      const downs = Object.values(map).filter((v) => v === 'down').length;
-      if (ups + downs === 0) return null;
+  const collaborators = cloudMeta?.collaborators || [];
 
-      let label = id;
-      let category = 'Itinerary Item';
-      if (HOTELS_BY_ID[id]) {
-        label = HOTELS_BY_ID[id].name;
-        category = `Hotel · ${HOTELS_BY_ID[id].city}`;
-      } else {
-        for (const d of state.days) {
-          const found = d.stops.find((s) => s.id === id);
-          if (found) {
-            label = VENUES_BY_ID[found.venueId]?.name || found.title || 'Stop';
-            category = `Day ${d.dayNum} · ${d.city}`;
-            break;
-          }
-        }
-      }
-      return { id, label, category, ups, downs };
-    })
-    .filter(Boolean);
+  const handleCopyInvite = () => {
+    if (!activeCloudTripId) return;
+    try {
+      navigator.clipboard?.writeText(buildCloudInviteUrl(activeCloudTripId));
+    } catch (_err) {
+      // ignore restricted clipboard
+    }
+    setCopiedInvite(true);
+    setTimeout(() => setCopiedInvite(false), 1800);
+  };
 
   return (
     <div className="space-y-5">
@@ -157,8 +138,8 @@ export default function GroupTab({
             <span>Traveler Profiles, Passports & Group Preferences</span>
           </h3>
           <p className="text-xs text-[#6B726E] mt-0.5">
-            Track 6-month passport validity, Global Entry / KTN, UK ETA status,
-            and quiz profiles that power your itinerary & dining picks.
+            Track 6-month passport validity, Global Entry / KTN, UK ETA status, and quiz profiles
+            that power your itinerary & dining picks.
           </p>
         </div>
 
@@ -168,8 +149,8 @@ export default function GroupTab({
             onClick={() => actions.openQuizModal(null)}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#16322B] hover:bg-[#1E443B] text-white text-xs font-extrabold shadow-sm"
           >
-            <Sparkles className="h-3.5 w-3.5 text-amber-300" />+ Add Traveler
-            via Quiz
+            <Sparkles className="h-3.5 w-3.5 text-amber-300" />
+            + Add Traveler via Quiz
           </button>
           <button
             type="button"
@@ -185,10 +166,7 @@ export default function GroupTab({
       {/* 2. TRAVELER PROFILE CARDS + PASSPORT 6-MONTH VALIDITY GUARD */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {state.travelers.map((t) => {
-          const passCheck = checkPassportValidity(
-            t.passportExpiry,
-            state.startDate
-          );
+          const passCheck = checkPassportValidity(t.passportExpiry, state.startDate);
           const isEditingDocs = editingDocsId === t.id;
           const etaStatus = t.etaStatus || 'Not Applied';
 
@@ -212,9 +190,7 @@ export default function GroupTab({
                     {t.name.slice(0, 2).toUpperCase()}
                   </span>
                   <div>
-                    <h4 className="text-sm font-extrabold text-[#16322B]">
-                      {t.name}
-                    </h4>
+                    <h4 className="text-sm font-extrabold text-[#16322B]">{t.name}</h4>
                     <div className="text-[11px] font-semibold text-[#6B726E]">
                       {t.role} · {t.pace} Pace · {t.rhythm} · {t.budgetTier}
                     </div>
@@ -252,9 +228,7 @@ export default function GroupTab({
               </div>
 
               {t.styleSummary && (
-                <p className="text-xs text-[#6B726E] italic">
-                  "{t.styleSummary}"
-                </p>
+                <p className="text-xs text-[#6B726E] italic">"{t.styleSummary}"</p>
               )}
 
               <div className="flex flex-wrap gap-1">
@@ -284,12 +258,11 @@ export default function GroupTab({
                 ))}
               </div>
 
-              {/* NEW v35.2: PASSPORT 6-MONTH GUARD, KTN, SEAT PREF & UK ETA PANEL */}
+              {/* PASSPORT 6-MONTH GUARD, KTN, SEAT PREF & UK ETA PANEL */}
               <div className={`rounded-xl border p-3 space-y-2 ${passToneCls}`}>
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5 text-[11px] font-extrabold">
-                    {passCheck.status === 'expired' ||
-                    passCheck.status === 'warn' ? (
+                    {passCheck.status === 'expired' || passCheck.status === 'warn' ? (
                       <AlertTriangle className="h-3.5 w-3.5 text-rose-600 shrink-0" />
                     ) : (
                       <ShieldCheck className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
@@ -298,9 +271,7 @@ export default function GroupTab({
                   </div>
                   <button
                     type="button"
-                    onClick={() =>
-                      setEditingDocsId(isEditingDocs ? null : t.id)
-                    }
+                    onClick={() => setEditingDocsId(isEditingDocs ? null : t.id)}
                     className="text-[11px] font-extrabold underline hover:opacity-80"
                   >
                     {isEditingDocs ? 'Done' : 'Edit Docs'}
@@ -313,8 +284,7 @@ export default function GroupTab({
                       Passport:{' '}
                       {t.passportExpiry ? (
                         <>
-                          Exp {formatDateShort(t.passportExpiry)} ·{' '}
-                          {passCheck.message}
+                          Exp {formatDateShort(t.passportExpiry)} · {passCheck.message}
                         </>
                       ) : (
                         passCheck.message
@@ -367,9 +337,7 @@ export default function GroupTab({
                       <select
                         value={etaStatus}
                         onChange={(e) =>
-                          actions.updateTravelerDocs?.(t.id, {
-                            etaStatus: e.target.value,
-                          })
+                          actions.updateTravelerDocs?.(t.id, { etaStatus: e.target.value })
                         }
                         className="w-full px-2 py-1.5 rounded-lg border border-[#E7E1D6] bg-white text-xs font-bold text-[#16322B]"
                       >
@@ -386,9 +354,7 @@ export default function GroupTab({
                         type="text"
                         value={t.ktn || ''}
                         onChange={(e) =>
-                          actions.updateTravelerDocs?.(t.id, {
-                            ktn: e.target.value,
-                          })
+                          actions.updateTravelerDocs?.(t.id, { ktn: e.target.value })
                         }
                         placeholder="e.g., TT98412041"
                         className="w-full px-2 py-1.5 rounded-lg border border-[#E7E1D6] bg-white text-xs font-mono font-bold text-[#16322B]"
@@ -399,9 +365,7 @@ export default function GroupTab({
                       <select
                         value={t.seatPref || 'Window'}
                         onChange={(e) =>
-                          actions.updateTravelerDocs?.(t.id, {
-                            seatPref: e.target.value,
-                          })
+                          actions.updateTravelerDocs?.(t.id, { seatPref: e.target.value })
                         }
                         className="w-full px-2 py-1.5 rounded-lg border border-[#E7E1D6] bg-white text-xs font-bold text-[#16322B]"
                       >
@@ -429,10 +393,9 @@ export default function GroupTab({
               <span>Optional Travel Care & Specialty Add-Ons Dock</span>
             </h3>
             <p className="text-xs text-[#6B726E] mt-0.5">
-              Keep your base itinerary clutter-free—plug in only the accessories
-              your trip needs to adapt terrain badges, hotel intel, packing
-              checklists, EV range, chef cards & drone rules across the entire
-              app.
+              Keep your base itinerary clutter-free—plug in only the accessories your trip needs to
+              adapt terrain badges, hotel intel, packing checklists, EV range, chef cards & drone
+              rules across the entire app.
             </p>
           </div>
           <span className="px-2.5 py-1 rounded-full bg-[#FAF8F4] border border-[#E7E1D6] text-[11px] font-extrabold text-[#16322B]">
@@ -477,10 +440,7 @@ export default function GroupTab({
                   </div>
                   <p className="text-xs text-[#6B726E] mt-0.5">
                     {mobility.enabled
-                      ? `${
-                          MOBILITY_PRESETS[mobility.preset]?.label ||
-                          mobility.label
-                        } · Max ${
+                      ? `${MOBILITY_PRESETS[mobility.preset]?.label || mobility.label} · Max ${
                           mobility.maxWalkKm
                         } km/day · Rest @ ${formatTime12(mobility.restTime)}`
                       : 'Step-free terrain badges, 1-click accessible swaps, gentle walking caps & 48h Airport Special Assistance reminders.'}
@@ -493,8 +453,7 @@ export default function GroupTab({
                 onClick={() => {
                   const nextOn = !mobility.enabled;
                   actions.updateCareAddOn('mobility', { enabled: nextOn });
-                  if (nextOn)
-                    setOpenSettings((p) => ({ ...p, mobility: true }));
+                  if (nextOn) setOpenSettings((p) => ({ ...p, mobility: true }));
                 }}
                 className={`shrink-0 px-3 py-1.5 rounded-xl text-xs font-extrabold transition ${
                   mobility.enabled
@@ -512,9 +471,7 @@ export default function GroupTab({
                   <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold text-sky-950">
                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white border border-sky-200">
                       <CheckCircle2 className="h-3 w-3 text-sky-600" />
-                      {mobility.wheelchairNeeded
-                        ? 'Strict Step-Free'
-                        : 'Low-Impact Pace'}
+                      {mobility.wheelchairNeeded ? 'Strict Step-Free' : 'Low-Impact Pace'}
                     </span>
                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white border border-sky-200">
                       <Footprints className="h-3 w-3 text-sky-600" />
@@ -571,9 +528,7 @@ export default function GroupTab({
                           type="text"
                           value={mobility.label}
                           onChange={(e) =>
-                            actions.updateCareAddOn('mobility', {
-                              label: e.target.value,
-                            })
+                            actions.updateCareAddOn('mobility', { label: e.target.value })
                           }
                           className="w-full px-2.5 py-1.5 rounded-lg border border-[#E7E1D6] bg-white text-xs font-bold text-[#16322B]"
                         />
@@ -600,9 +555,7 @@ export default function GroupTab({
                           type="time"
                           value={mobility.restTime}
                           onChange={(e) =>
-                            actions.updateCareAddOn('mobility', {
-                              restTime: e.target.value,
-                            })
+                            actions.updateCareAddOn('mobility', { restTime: e.target.value })
                           }
                           className="w-full px-2.5 py-1.5 rounded-lg border border-[#E7E1D6] bg-white text-xs font-bold text-[#16322B]"
                         />
@@ -695,11 +648,9 @@ export default function GroupTab({
                   </div>
                   <p className="text-xs text-[#6B726E] mt-0.5">
                     {infant.enabled
-                      ? `${infant.name} (${
-                          infant.ageMonths
-                        } mos) · Nap @ ${formatTime12(infant.napTime)} (${
-                          infant.napDurationMins
-                        }m)`
+                      ? `${infant.name} (${infant.ageMonths} mos) · Nap @ ${formatTime12(
+                          infant.napTime
+                        )} (${infant.napDurationMins}m)`
                       : 'Protected nap windows, stroller vs. carrier tips, hotel crib specs, pediatric urgent care & baby packing list.'}
                   </p>
                 </div>
@@ -771,9 +722,7 @@ export default function GroupTab({
                           type="text"
                           value={infant.name}
                           onChange={(e) =>
-                            actions.updateCareAddOn('infant', {
-                              name: e.target.value,
-                            })
+                            actions.updateCareAddOn('infant', { name: e.target.value })
                           }
                           className="w-full px-2.5 py-1.5 rounded-lg border border-[#E7E1D6] bg-white text-xs font-bold text-[#16322B]"
                         />
@@ -799,9 +748,7 @@ export default function GroupTab({
                           type="time"
                           value={infant.napTime}
                           onChange={(e) =>
-                            actions.updateCareAddOn('infant', {
-                              napTime: e.target.value,
-                            })
+                            actions.updateCareAddOn('infant', { napTime: e.target.value })
                           }
                           className="w-full px-2.5 py-1.5 rounded-lg border border-[#E7E1D6] bg-white text-xs font-bold text-[#16322B]"
                         />
@@ -891,9 +838,7 @@ export default function GroupTab({
             {pet.enabled && (
               <>
                 <div className="flex items-center justify-between gap-2 pt-1">
-                  <span className="text-[11px] font-semibold text-emerald-950">
-                    {pet.notes}
-                  </span>
+                  <span className="text-[11px] font-semibold text-emerald-950">{pet.notes}</span>
                   <button
                     type="button"
                     onClick={() => toggleSettings('pet')}
@@ -911,9 +856,7 @@ export default function GroupTab({
                         type="text"
                         value={pet.petName}
                         onChange={(e) =>
-                          actions.updateCareAddOn('pet', {
-                            petName: e.target.value,
-                          })
+                          actions.updateCareAddOn('pet', { petName: e.target.value })
                         }
                         className="w-full px-2.5 py-1.5 rounded-lg border border-[#E7E1D6] bg-white text-xs font-bold text-[#16322B]"
                       />
@@ -924,9 +867,7 @@ export default function GroupTab({
                         type="text"
                         value={pet.petType}
                         onChange={(e) =>
-                          actions.updateCareAddOn('pet', {
-                            petType: e.target.value,
-                          })
+                          actions.updateCareAddOn('pet', { petType: e.target.value })
                         }
                         className="w-full px-2.5 py-1.5 rounded-lg border border-[#E7E1D6] bg-white text-xs font-bold text-[#16322B]"
                       />
@@ -973,10 +914,7 @@ export default function GroupTab({
                   </div>
                   <p className="text-xs text-[#6B726E] mt-0.5">
                     {dietary.enabled
-                      ? `Tracking ${
-                          (dietary.allergies || []).join(', ') ||
-                          'Custom Restrictions'
-                        } · 5-language high-contrast Chef Card ready`
+                      ? `Tracking ${(dietary.allergies || []).join(', ') || 'Custom Restrictions'} · 5-language high-contrast Chef Card ready`
                       : 'Full-screen translated Chef Allergy Card (EN/FR/IT/ES/JA), restaurant allergen flags & EpiPen/snack packing reminders.'}
                   </p>
                 </div>
@@ -1046,19 +984,15 @@ export default function GroupTab({
                       <select
                         value={dietary.language || 'en'}
                         onChange={(e) =>
-                          actions.updateCareAddOn('dietary', {
-                            language: e.target.value,
-                          })
+                          actions.updateCareAddOn('dietary', { language: e.target.value })
                         }
                         className="w-full px-2.5 py-1.5 rounded-lg border border-[#E7E1D6] bg-white text-xs font-bold text-[#16322B]"
                       >
-                        {Object.entries(CHEF_ALLERGY_TRANSLATIONS).map(
-                          ([code, pack]) => (
-                            <option key={code} value={code}>
-                              {pack.flag} {pack.label}
-                            </option>
-                          )
-                        )}
+                        {Object.entries(CHEF_ALLERGY_TRANSLATIONS).map(([code, pack]) => (
+                          <option key={code} value={code}>
+                            {pack.flag} {pack.label}
+                          </option>
+                        ))}
                       </select>
                     </label>
                   </div>
@@ -1130,8 +1064,7 @@ export default function GroupTab({
               <>
                 <div className="flex items-center justify-between gap-2 pt-1">
                   <span className="text-[11px] font-semibold text-teal-950">
-                    Plug: {ev.plugType} · ChargePlace Scotland & Ionity
-                    checklist active
+                    Plug: {ev.plugType} · ChargePlace Scotland & Ionity checklist active
                   </span>
                   <button
                     type="button"
@@ -1150,9 +1083,7 @@ export default function GroupTab({
                         type="text"
                         value={ev.vehicleModel}
                         onChange={(e) =>
-                          actions.updateCareAddOn('ev', {
-                            vehicleModel: e.target.value,
-                          })
+                          actions.updateCareAddOn('ev', { vehicleModel: e.target.value })
                         }
                         className="w-full px-2.5 py-1.5 rounded-lg border border-[#E7E1D6] bg-white text-xs font-bold text-[#16322B]"
                       />
@@ -1214,11 +1145,7 @@ export default function GroupTab({
                   </div>
                   <p className="text-xs text-[#6B726E] mt-0.5">
                     {photo.enabled
-                      ? `Blue Hour alerts ON · ${
-                          photo.hasDrone
-                            ? 'UK CAA Drone badges ON'
-                            : 'Camera-only mode'
-                        }`
+                      ? `Blue Hour alerts ON · ${photo.hasDrone ? 'UK CAA Drone badges ON' : 'Camera-only mode'}`
                       : 'Adds Blue Hour compass windows, per-stop tripod angles & Historic Scotland / UK CAA no-drone zone alerts.'}
                   </p>
                 </div>
@@ -1264,9 +1191,7 @@ export default function GroupTab({
                         type="text"
                         value={photo.cameraKit}
                         onChange={(e) =>
-                          actions.updateCareAddOn('photo', {
-                            cameraKit: e.target.value,
-                          })
+                          actions.updateCareAddOn('photo', { cameraKit: e.target.value })
                         }
                         className="w-full px-2.5 py-1.5 rounded-lg border border-[#E7E1D6] bg-white text-xs font-bold text-[#16322B]"
                       />
@@ -1276,15 +1201,11 @@ export default function GroupTab({
                         type="checkbox"
                         checked={Boolean(photo.hasDrone)}
                         onChange={(e) =>
-                          actions.updateCareAddOn('photo', {
-                            hasDrone: e.target.checked,
-                          })
+                          actions.updateCareAddOn('photo', { hasDrone: e.target.checked })
                         }
                         className="accent-indigo-700"
                       />
-                      <span>
-                        Traveling with Drone (Show UK CAA & No-Fly Badges)
-                      </span>
+                      <span>Traveling with Drone (Show UK CAA & No-Fly Badges)</span>
                     </label>
                   </div>
                 )}
@@ -1294,59 +1215,99 @@ export default function GroupTab({
         </div>
       </div>
 
-      {/* 4. GROUP VOTING CONSENSUS BOARD */}
+      {/* 4. SIGNED-IN COLLABORATORS & LIVE CLOUD SYNC HUB (Replaces Voting Board!) */}
       <div className="rounded-2xl bg-white border border-[#E7E1D6] p-4 sm:p-5 shadow-sm space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h3 className="text-base font-extrabold text-[#16322B] flex items-center gap-1.5">
-              <ThumbsUp className="h-4 w-4 text-emerald-600" />
-              <span>Group Voting & Consensus Board</span>
+            <h3 className="text-base font-extrabold text-[#16322B] flex items-center gap-2">
+              <Cloud className="h-4 w-4 text-[#C85A32]" />
+              <span>Signed-In Collaborators & Live Cloud Sync</span>
             </h3>
-            <p className="text-xs text-[#6B726E]">
-              Switch active voter to test group consensus on hotels, dinners,
-              and hikes.
+            <p className="text-xs text-[#6B726E] mt-0.5">
+              Connect your Google account so fellow travelers can join this trip with their own
+              sign-in and co-edit live in real time.
             </p>
           </div>
-          <select
-            value={activeVoter}
-            onChange={(e) => setActiveVoter(e.target.value)}
-            className="px-3 py-1.5 rounded-xl border border-[#E7E1D6] bg-[#FAF8F4] text-xs font-bold text-[#16322B]"
-          >
-            {state.travelers.map((t) => (
-              <option key={t.id} value={t.id}>
-                Voting as: {t.name}
-              </option>
-            ))}
-          </select>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {activeCloudTripId && (
+              <button
+                type="button"
+                onClick={handleCopyInvite}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-50 border border-amber-300 hover:bg-amber-100 text-amber-950 text-xs font-extrabold"
+              >
+                {copiedInvite ? (
+                  <>
+                    <Check className="h-3.5 w-3.5 text-emerald-700" /> Invite Link Copied!
+                  </>
+                ) : (
+                  <>
+                    <Link2 className="h-3.5 w-3.5 text-[#C85A32]" /> Copy Invite ({activeCloudTripId})
+                  </>
+                )}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => actions.openAccountModal?.()}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#16322B] hover:bg-[#1E443B] text-white text-xs font-extrabold shadow-sm"
+            >
+              {cloudUser ? (
+                <>
+                  <CloudUpload className="h-3.5 w-3.5 text-amber-300" />
+                  {activeCloudTripId ? 'Manage Cloud Trip' : 'Save Trip to Cloud'}
+                </>
+              ) : (
+                <>
+                  <LogIn className="h-3.5 w-3.5 text-amber-300" />
+                  Sign In with Google
+                </>
+              )}
+            </button>
+          </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          {votedItems.map((item) => (
-            <div
-              key={item.id}
-              className="rounded-xl border border-[#E7E1D6] bg-[#FAF8F4]/70 p-3 flex items-center justify-between gap-2"
-            >
-              <div>
-                <div className="text-xs font-extrabold text-[#16322B]">
-                  {item.label}
+        {activeCloudTripId && collaborators.length > 0 ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 pt-1">
+            {collaborators.map((col) => (
+              <div
+                key={col.uid}
+                className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-3 flex items-center justify-between gap-2"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  {col.photoURL ? (
+                    <img
+                      src={col.photoURL}
+                      alt={col.displayName}
+                      className="h-8 w-8 rounded-full border border-[#16322B] object-cover shrink-0"
+                    />
+                  ) : (
+                    <span className="h-8 w-8 rounded-full bg-[#16322B] text-white text-[11px] font-extrabold flex items-center justify-center shrink-0">
+                      {(col.displayName || 'RT').slice(0, 2).toUpperCase()}
+                    </span>
+                  )}
+                  <div className="min-w-0">
+                    <div className="text-xs font-extrabold text-[#16322B] truncate">
+                      {col.displayName}
+                    </div>
+                    <div className="text-[10px] text-[#6B726E] truncate">{col.email}</div>
+                  </div>
                 </div>
-                <div className="text-[11px] text-[#6B726E]">
-                  {item.category} ·{' '}
-                  {item.downs === 0
-                    ? 'Unanimous Favorite ✓'
-                    : 'Mixed Votes — Review Together'}
-                </div>
+                <span className="shrink-0 px-2 py-0.5 rounded-full bg-white border border-emerald-300 text-[10px] font-extrabold text-emerald-900">
+                  {col.role}
+                </span>
               </div>
-              <VoteBar
-                itemId={item.id}
-                votes={state.votes}
-                activeVoter={activeVoter}
-                onVote={actions.castVote}
-                compact
-              />
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        ) : (
+          <div className="rounded-xl bg-[#FAF8F4] border border-[#E7E1D6] p-3.5 flex flex-wrap items-center justify-between gap-2 text-xs text-[#6B726E]">
+            <span>
+              {cloudUser
+                ? `Signed in as ${cloudUser.displayName} (${cloudUser.email}) — click "Save Trip to Cloud" to generate a live invite code for your group.`
+                : 'Currently saving locally in this browser. Sign in with Google to unlock live multi-traveler co-editing.'}
+            </span>
+          </div>
+        )}
       </div>
     </div>
   );

@@ -1,7 +1,7 @@
 // ============================================================================
-// Roamly v35.2 — Upgraded Itinerary Tab
-// Adds "Compact / Detailed" Quiet Mode Density Toggle + Live Open-Meteo Sync
-// Indicator alongside Live "Right Now" View, Zoomable Pin Map & 6 Add-Ons
+// Roamly v35.3 — Clean, Vote-Free Itinerary Tab
+// Quiet Mode Density Toggle, Live Open-Meteo Sync, Live "Right Now" Companion,
+// Zoomable Pin Map, Wallet Confirmation Badges, 6 Add-Ons & Domino Rescheduler
 // File: src/tabs/ItineraryTab.jsx
 // ============================================================================
 
@@ -73,34 +73,20 @@ import {
   computeInterStopTransit,
   findAccessibleAlternative,
 } from '../engines/scheduleEngine';
-import {
-  computeDaylightInfo,
-  computeDayEnergy,
-} from '../engines/daylightEnergy';
-import { WeatherIcon, VoteBar } from '../components/UiPrimitives';
+import { computeDaylightInfo, computeDayEnergy } from '../engines/daylightEnergy';
+import { WeatherIcon } from '../components/UiPrimitives';
 import InteractiveMap from '../components/InteractiveMap';
 
 const STATUS_META = {
-  booked: {
-    label: 'Booked ✓',
-    cls: 'bg-emerald-100 text-emerald-900 border-emerald-300',
-  },
-  needs_res: {
-    label: 'Needs Res',
-    cls: 'bg-amber-100 text-amber-950 border-amber-300',
-  },
-  flexible: {
-    label: 'Flexible Idea',
-    cls: 'bg-slate-100 text-slate-700 border-slate-200',
-  },
+  booked: { label: 'Booked ✓', cls: 'bg-emerald-100 text-emerald-900 border-emerald-300' },
+  needs_res: { label: 'Needs Res', cls: 'bg-amber-100 text-amber-950 border-amber-300' },
+  flexible: { label: 'Flexible Idea', cls: 'bg-slate-100 text-slate-700 border-slate-200' },
 };
 
 export default function ItineraryTab({
   state,
   selectedDayId,
   setSelectedDayId,
-  activeVoter,
-  setActiveVoter,
   liveMode,
   setLiveMode,
   highlightedStopId,
@@ -109,7 +95,7 @@ export default function ItineraryTab({
 }) {
   const [activeDrawer, setActiveDrawer] = useState(null);
   const [showDayMap, setShowDayMap] = useState(false);
-  const [quietMode, setQuietMode] = useState(false); // Compact vs Detailed Quiet Mode
+  const [quietMode, setQuietMode] = useState(false);
   const [focusedPinStopId, setFocusedPinStopId] = useState(null);
   const [nowStopIdx, setNowStopIdx] = useState(0);
   const [expandedStopId, setExpandedStopId] = useState(null);
@@ -131,18 +117,12 @@ export default function ItineraryTab({
     [state.days, selectedDayId]
   );
 
-  const sortedStops = useMemo(
-    () => sortByStartMins(day.stops || []),
-    [day.stops]
-  );
+  const sortedStops = useMemo(() => sortByStartMins(day.stops || []), [day.stops]);
   const activeNonSkipped = useMemo(
     () => sortedStops.filter((s) => !s.skipped),
     [sortedStops]
   );
-  const safeNowIdx = Math.min(
-    nowStopIdx,
-    Math.max(0, activeNonSkipped.length - 1)
-  );
+  const safeNowIdx = Math.min(nowStopIdx, Math.max(0, activeNonSkipped.length - 1));
   const currentLiveStop = activeNonSkipped[safeNowIdx] || null;
   const nextLiveStop = activeNonSkipped[safeNowIdx + 1] || null;
   const liveTransit =
@@ -177,19 +157,13 @@ export default function ItineraryTab({
       // ignore restricted clipboard
     }
     setCopiedCodeId(stopId);
-    setTimeout(
-      () => setCopiedCodeId((cur) => (cur === stopId ? null : cur)),
-      1600
-    );
+    setTimeout(() => setCopiedCodeId((cur) => (cur === stopId ? null : cur)), 1600);
   };
 
   const renderPitIcon = (type) => {
-    if (type === 'Castle')
-      return <Landmark className="h-3.5 w-3.5 text-[#C85A32]" />;
-    if (type === 'EV')
-      return <BatteryCharging className="h-3.5 w-3.5 text-emerald-600" />;
-    if (type === 'Coffee & Rest')
-      return <Coffee className="h-3.5 w-3.5 text-amber-600" />;
+    if (type === 'Castle') return <Landmark className="h-3.5 w-3.5 text-[#C85A32]" />;
+    if (type === 'EV') return <BatteryCharging className="h-3.5 w-3.5 text-emerald-600" />;
+    if (type === 'Coffee & Rest') return <Coffee className="h-3.5 w-3.5 text-amber-600" />;
     return <Mountain className="h-3.5 w-3.5 text-sky-600" />;
   };
 
@@ -206,9 +180,7 @@ export default function ItineraryTab({
       return `Pin Nap & Mobility Rest (${formatTime12(care.infant.napTime)})`;
     }
     if (infantOn) {
-      return `Pin ${care.infant.name} Nap (${formatTime12(
-        care.infant.napTime
-      )})`;
+      return `Pin ${care.infant.name} Nap (${formatTime12(care.infant.napTime)})`;
     }
     if (mobilityOn) {
       return `Pin Seated Rest (${formatTime12(care.mobility.restTime)})`;
@@ -222,8 +194,7 @@ export default function ItineraryTab({
       <div className="flex items-center gap-2 overflow-x-auto pb-1">
         {state.days.map((d) => {
           const isSelected = d.id === day.id;
-          const isDropTarget =
-            dragOverDayId === d.id && draggingStop?.dayId !== d.id;
+          const isDropTarget = dragOverDayId === d.id && draggingStop?.dayId !== d.id;
           return (
             <button
               key={d.id}
@@ -242,11 +213,7 @@ export default function ItineraryTab({
               onDrop={(e) => {
                 e.preventDefault();
                 if (draggingStop && draggingStop.dayId !== d.id) {
-                  actions.moveStopToDay(
-                    draggingStop.dayId,
-                    draggingStop.stopId,
-                    d.id
-                  );
+                  actions.moveStopToDay(draggingStop.dayId, draggingStop.stopId, d.id);
                 }
                 setDraggingStop(null);
                 setDragOverDayId(null);
@@ -262,10 +229,7 @@ export default function ItineraryTab({
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-extrabold">Day {d.dayNum}</span>
-                <WeatherIcon
-                  condition={d.weather.condition}
-                  className="h-3.5 w-3.5"
-                />
+                <WeatherIcon condition={d.weather.condition} className="h-3.5 w-3.5" />
               </div>
               <div
                 className={`text-[11px] font-semibold mt-0.5 ${
@@ -286,8 +250,7 @@ export default function ItineraryTab({
             <div className="inline-flex items-center gap-2">
               <span className="h-2.5 w-2.5 rounded-full bg-emerald-400 animate-pulse" />
               <span className="text-xs font-extrabold uppercase tracking-wider text-emerald-200">
-                Live "Right Now" Companion · Stop {safeNowIdx + 1} of{' '}
-                {activeNonSkipped.length}
+                Live "Right Now" Companion · Stop {safeNowIdx + 1} of {activeNonSkipped.length}
               </span>
             </div>
             <div className="flex items-center gap-1.5">
@@ -304,9 +267,7 @@ export default function ItineraryTab({
                 type="button"
                 disabled={safeNowIdx >= activeNonSkipped.length - 1}
                 onClick={() =>
-                  setNowStopIdx((i) =>
-                    Math.min(activeNonSkipped.length - 1, i + 1)
-                  )
+                  setNowStopIdx((i) => Math.min(activeNonSkipped.length - 1, i + 1))
                 }
                 className="p-1.5 rounded-lg bg-white/15 hover:bg-white/25 disabled:opacity-35"
                 title="Next stop"
@@ -317,18 +278,10 @@ export default function ItineraryTab({
           </div>
 
           {(() => {
-            const v = currentLiveStop.venueId
-              ? VENUES_BY_ID[currentLiveStop.venueId]
-              : null;
-            const pass = matchWalletToStop(
-              currentLiveStop,
-              state.wallet,
-              VENUES_BY_ID
-            );
+            const v = currentLiveStop.venueId ? VENUES_BY_ID[currentLiveStop.venueId] : null;
+            const pass = matchWalletToStop(currentLiveStop, state.wallet, VENUES_BY_ID);
             const curTitle = v?.name || currentLiveStop.title;
-            const nextV = nextLiveStop?.venueId
-              ? VENUES_BY_ID[nextLiveStop.venueId]
-              : null;
+            const nextV = nextLiveStop?.venueId ? VENUES_BY_ID[nextLiveStop.venueId] : null;
             const nextTitle = nextV?.name || nextLiveStop?.title;
 
             return (
@@ -341,18 +294,12 @@ export default function ItineraryTab({
                     {pass && (
                       <button
                         type="button"
-                        onClick={() =>
-                          handleCopyCode(
-                            `live_${currentLiveStop.id}`,
-                            pass.code
-                          )
-                        }
+                        onClick={() => handleCopyCode(`live_${currentLiveStop.id}`, pass.code)}
                         className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-emerald-500/25 border border-emerald-300/40 text-xs font-mono font-extrabold text-emerald-100"
                       >
                         {copiedCodeId === `live_${currentLiveStop.id}` ? (
                           <>
-                            <Check className="h-3 w-3 text-emerald-300" />{' '}
-                            Copied {pass.code}
+                            <Check className="h-3 w-3 text-emerald-300" /> Copied {pass.code}
                           </>
                         ) : (
                           <>
@@ -362,9 +309,7 @@ export default function ItineraryTab({
                       </button>
                     )}
                   </div>
-                  <h3 className="text-base sm:text-lg font-black">
-                    {curTitle}
-                  </h3>
+                  <h3 className="text-base sm:text-lg font-black">{curTitle}</h3>
                   <p className="text-xs text-emerald-100/90">
                     {v?.neighborhood ? `${v.neighborhood}, ${day.city} · ` : ''}
                     {currentLiveStop.note || v?.note}
@@ -405,15 +350,13 @@ export default function ItineraryTab({
                         </div>
                         {liveTransit && (
                           <div className="text-xs text-emerald-100/90 mt-0.5">
-                            {liveTransit.mode === 'walk' ? '🚶' : '🚗'}{' '}
-                            {liveTransit.label}
+                            {liveTransit.mode === 'walk' ? '🚶' : '🚗'} {liveTransit.label}
                           </div>
                         )}
                       </>
                     ) : (
                       <div className="text-xs text-emerald-100 mt-1">
-                        Final stop of Day {day.dayNum} — relax & enjoy your
-                        evening!
+                        Final stop of Day {day.dayNum} — relax & enjoy your evening!
                       </div>
                     )}
                   </div>
@@ -421,9 +364,7 @@ export default function ItineraryTab({
                   <div className="grid grid-cols-2 gap-1.5">
                     <button
                       type="button"
-                      onClick={() =>
-                        actions.applyDominoShift(day.id, safeNowIdx, 15)
-                      }
+                      onClick={() => actions.applyDominoShift(day.id, safeNowIdx, 15)}
                       className="inline-flex items-center justify-center gap-1 px-2.5 py-2 rounded-xl bg-[#C85A32] hover:bg-[#B24C27] text-white text-[11px] font-extrabold"
                     >
                       <FastForward className="h-3.5 w-3.5" /> +15m Late
@@ -457,7 +398,7 @@ export default function ItineraryTab({
         </div>
       )}
 
-      {/* 3. GLANCEABLE DAY COMMAND STRIP + QUIET MODE TOGGLE */}
+      {/* 3. GLANCEABLE DAY COMMAND STRIP + QUIET MODE TOGGLE (Vote-Free!) */}
       <div className="rounded-2xl bg-white border border-[#E7E1D6] p-3 shadow-sm space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-1.5">
@@ -489,9 +430,7 @@ export default function ItineraryTab({
             >
               <WeatherIcon
                 condition={day.weather.condition}
-                className={`h-3.5 w-3.5 ${
-                  activeDrawer === 'weather' ? '!text-white' : ''
-                }`}
+                className={`h-3.5 w-3.5 ${activeDrawer === 'weather' ? '!text-white' : ''}`}
               />
               <span>
                 {day.weather.tempF}°F ({day.weather.rainChance}%)
@@ -516,9 +455,7 @@ export default function ItineraryTab({
             >
               <Zap className="h-3.5 w-3.5" />
               <span>Energy {energy.score}</span>
-              {energy.hasRestWindow && (
-                <span className="text-[10px]">· Rest✓</span>
-              )}
+              {energy.hasRestWindow && <span className="text-[10px]">· Rest✓</span>}
               {mobilityOn && energy.mobilityFlags.length > 0 && (
                 <span className="text-[10px] text-rose-700 font-extrabold">
                   · ♿ {energy.mobilityFlags.length}
@@ -537,9 +474,7 @@ export default function ItineraryTab({
               }`}
             >
               <Sunset className="h-3.5 w-3.5" />
-              <span>
-                Golden {formatTime12(fromMins(daylight.eveningGoldenStart))}
-              </span>
+              <span>Golden {formatTime12(fromMins(daylight.eveningGoldenStart))}</span>
               {photoOn && <span className="text-[10px]">· 📷</span>}
             </button>
 
@@ -592,7 +527,7 @@ export default function ItineraryTab({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {/* NEW v35.2: Compact / Detailed Quiet Mode Density Switcher */}
+            {/* Compact / Detailed Quiet Mode Density Switcher */}
             <div
               className="inline-flex items-center rounded-xl border border-[#E7E1D6] bg-[#FAF8F4] p-0.5"
               title="Toggle Quiet Compact View vs. Full Detailed Cards"
@@ -623,18 +558,6 @@ export default function ItineraryTab({
               </button>
             </div>
 
-            <select
-              value={activeVoter}
-              onChange={(e) => setActiveVoter(e.target.value)}
-              className="px-2.5 py-1.5 rounded-xl border border-[#E7E1D6] bg-[#FAF8F4] text-xs font-bold text-[#16322B]"
-            >
-              {state.travelers.map((t) => (
-                <option key={t.id} value={t.id}>
-                  Voting: {t.name}
-                </option>
-              ))}
-            </select>
-
             <button
               type="button"
               onClick={actions.openAddStopModal}
@@ -653,8 +576,8 @@ export default function ItineraryTab({
               <div className="text-xs font-extrabold text-sky-950 flex items-center gap-1.5 flex-wrap">
                 <Umbrella className="h-4 w-4 text-sky-700" />
                 <span>
-                  {day.city} Forecast: {day.weather.tempF}°F ·{' '}
-                  {day.weather.rainChance}% chance of rain
+                  {day.city} Forecast: {day.weather.tempF}°F · {day.weather.rainChance}% chance of
+                  rain
                 </span>
                 {liveSync?.weatherLive && (
                   <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900 text-[10px] font-extrabold">
@@ -675,11 +598,7 @@ export default function ItineraryTab({
                   onClick={actions.syncLiveData}
                   className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white border border-sky-300 text-sky-900 text-xs font-bold"
                 >
-                  <RefreshCw
-                    className={`h-3.5 w-3.5 ${
-                      liveSync?.syncing ? 'animate-spin' : ''
-                    }`}
-                  />
+                  <RefreshCw className={`h-3.5 w-3.5 ${liveSync?.syncing ? 'animate-spin' : ''}`} />
                   Sync Live Weather
                 </button>
               )}
@@ -733,10 +652,8 @@ export default function ItineraryTab({
                 </div>
                 <p className="text-xs text-[#6B726E] mt-0.5">
                   Est. {energy.walkingKm} km walking
-                  {mobilityOn
-                    ? ` (Cap: ${care.mobility.maxWalkKm} km)`
-                    : ''} · {energy.drivingMins}m driving · {energy.activeStops}{' '}
-                  active stops
+                  {mobilityOn ? ` (Cap: ${care.mobility.maxWalkKm} km)` : ''} · {energy.drivingMins}
+                  m driving · {energy.activeStops} active stops
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -792,17 +709,14 @@ export default function ItineraryTab({
                 </span>
                 <span className="inline-flex items-center gap-1 text-orange-800">
                   <Sunset className="h-3.5 w-3.5 text-orange-600" />
-                  Golden {formatTime12(
-                    fromMins(daylight.eveningGoldenStart)
-                  )} – {formatTime12(fromMins(daylight.sunsetMins))}
+                  Golden {formatTime12(fromMins(daylight.eveningGoldenStart))} –{' '}
+                  {formatTime12(fromMins(daylight.sunsetMins))}
                 </span>
                 {photoOn && (
                   <span className="inline-flex items-center gap-1 text-indigo-800">
                     <Camera className="h-3.5 w-3.5 text-indigo-600" />
-                    Blue Hour {formatTime12(
-                      fromMins(daylight.sunsetMins)
-                    )} – {formatTime12(fromMins(daylight.sunsetMins + 42))} (NW
-                    Axis)
+                    Blue Hour {formatTime12(fromMins(daylight.sunsetMins))} –{' '}
+                    {formatTime12(fromMins(daylight.sunsetMins + 42))} (NW Axis)
                   </span>
                 )}
                 <span className="inline-flex items-center gap-1 text-indigo-900">
@@ -821,9 +735,7 @@ export default function ItineraryTab({
               />
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-[11px] text-slate-700">
-                {daylight.auroraNote}
-              </p>
+              <p className="text-[11px] text-slate-700">{daylight.auroraNote}</p>
               {(() => {
                 const outdoorStop = sortedStops.find(
                   (s) =>
@@ -841,16 +753,11 @@ export default function ItineraryTab({
                   <button
                     type="button"
                     onClick={() =>
-                      actions.shiftStopToGoldenHour(
-                        day.id,
-                        outdoorStop.id,
-                        goldenTarget
-                      )
+                      actions.shiftStopToGoldenHour(day.id, outdoorStop.id, goldenTarget)
                     }
                     className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-extrabold"
                   >
-                    Time "{v.name.split(' ')[0]}..." for Golden Hour (
-                    {formatTime12(goldenTarget)})
+                    Time "{v.name.split(' ')[0]}..." for Golden Hour ({formatTime12(goldenTarget)})
                   </button>
                 );
               })()}
@@ -862,8 +769,7 @@ export default function ItineraryTab({
         {activeDrawer === 'pitstops' && drivingLeg && (
           <div className="rounded-xl bg-orange-50/70 border border-orange-200 p-3.5 space-y-2.5">
             <div className="text-xs font-extrabold text-[#16322B]">
-              On-Route Pit-Stops: {drivingLeg.fromCity} → {drivingLeg.toCity} (
-              {drivingLeg.driveTime})
+              On-Route Pit-Stops: {drivingLeg.fromCity} → {drivingLeg.toCity} ({drivingLeg.driveTime})
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
               {drivingLeg.pitStops.map((ps) => (
@@ -877,8 +783,7 @@ export default function ItineraryTab({
                       <span>{ps.name}</span>
                     </div>
                     <p className="text-[11px] text-[#6B726E]">
-                      {ps.durationMins}m · +{ps.detourMins}m detour ·{' '}
-                      {ps.tags.join(' · ')}
+                      {ps.durationMins}m · +{ps.detourMins}m detour · {ps.tags.join(' · ')}
                     </p>
                   </div>
                   <button
@@ -904,8 +809,8 @@ export default function ItineraryTab({
                   <span>Live Domino Rescheduler — Running Late?</span>
                 </div>
                 <p className="text-[11px] text-[#6B726E]">
-                  Ripple downstream times while protecting booked anchors,
-                  rest/nap windows & departure check-in.
+                  Ripple downstream times while protecting booked anchors, rest/nap windows &
+                  departure check-in.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
@@ -936,8 +841,7 @@ export default function ItineraryTab({
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-extrabold text-rose-800 flex items-center gap-1.5">
                     <AlertTriangle className="h-4 w-4" />
-                    Domino Collision Detected (
-                    {actions.dominoAlert.risks.length})
+                    Domino Collision Detected ({actions.dominoAlert.risks.length})
                   </span>
                   <button
                     type="button"
@@ -982,38 +886,23 @@ export default function ItineraryTab({
         />
       )}
 
-      {/* 5. TIMELINE STOP CARDS (Respects Quiet Compact vs Detailed Mode) */}
+      {/* 5. TIMELINE STOP CARDS (Clean, Vote-Free, Respects Quiet Mode) */}
       <div className="space-y-1">
         {sortedStops.map((stop, idx) => {
           const venue = stop.venueId ? VENUES_BY_ID[stop.venueId] : null;
           const extra = venue ? VENUE_EXTRA_META[venue.id] : null;
           const diningInfo = venue ? DINING_CONCIERGE[venue.id] : null;
-          const linkedPass = matchWalletToStop(
-            stop,
-            state.wallet,
-            VENUES_BY_ID
-          );
+          const linkedPass = matchWalletToStop(stop, state.wallet, VENUES_BY_ID);
           const statusKey =
             state.stopStatuses?.[stop.id] ||
-            (linkedPass
-              ? 'booked'
-              : venue?.leadTimeDays >= 14
-              ? 'needs_res'
-              : 'flexible');
+            (linkedPass ? 'booked' : venue?.leadTimeDays >= 14 ? 'needs_res' : 'flexible');
           const statusBadge = STATUS_META[statusKey] || STATUS_META.flexible;
           const memory = state.memories?.[stop.id];
 
           const title = venue?.name || stop.title || 'Scheduled Stop';
           const isAnchor = Boolean(stop.anchor);
-          const guardrails = evaluateGuardrails(
-            stop,
-            venue,
-            day.date,
-            state.startDate
-          );
-          const endTime = fromMins(
-            toMins(stop.startTime) + (stop.durationMins || 60)
-          );
+          const guardrails = evaluateGuardrails(stop, venue, day.date, state.startDate);
+          const endTime = fromMins(toMins(stop.startTime) + (stop.durationMins || 60));
           const isExpanded = expandedStopId === stop.id;
           const showRichBody = !quietMode || isExpanded;
           const isSwapping = swapStopId === stop.id;
@@ -1029,8 +918,7 @@ export default function ItineraryTab({
             venue &&
             !stop.skipped &&
             ((care.mobility.wheelchairNeeded && !venue.stepFree) ||
-              (care.mobility.avoidStairsCobbles &&
-                venue.terrain?.includes('Steep')));
+              (care.mobility.avoidStairsCobbles && venue.terrain?.includes('Steep')));
           const accessibleAlt = needsAccessibleAlert
             ? findAccessibleAlternative(day, venue.id)
             : null;
@@ -1042,9 +930,7 @@ export default function ItineraryTab({
                   v.id !== venue.id &&
                   !day.stops.some((s) => s.venueId === v.id)
               )
-                .sort((a, b) =>
-                  mobilityOn ? Number(b.stepFree) - Number(a.stepFree) : 0
-                )
+                .sort((a, b) => (mobilityOn ? Number(b.stepFree) - Number(a.stepFree) : 0))
                 .slice(0, 4)
             : [];
 
@@ -1053,8 +939,7 @@ export default function ItineraryTab({
               <div
                 draggable={!isAnchor}
                 onDragStart={() =>
-                  !isAnchor &&
-                  setDraggingStop({ dayId: day.id, stopId: stop.id })
+                  !isAnchor && setDraggingStop({ dayId: day.id, stopId: stop.id })
                 }
                 onDragEnd={() => {
                   setDraggingStop(null);
@@ -1079,11 +964,7 @@ export default function ItineraryTab({
                     draggingStop.dayId === day.id &&
                     draggingStop.stopId !== stop.id
                   ) {
-                    actions.reorderStopsByDrag(
-                      day.id,
-                      draggingStop.stopId,
-                      stop.id
-                    );
+                    actions.reorderStopsByDrag(day.id, draggingStop.stopId, stop.id);
                   }
                   setDraggingStop(null);
                   setDragOverStopId(null);
@@ -1118,14 +999,12 @@ export default function ItineraryTab({
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#16322B] text-white text-[11px] font-extrabold">
                           <Clock className="h-3 w-3" />
-                          {formatTime12(stop.startTime)} –{' '}
-                          {formatTime12(endTime)}
+                          {formatTime12(stop.startTime)} – {formatTime12(endTime)}
                         </span>
 
                         {venue && showRichBody && (
                           <span className="px-2 py-0.5 rounded-md bg-[#FAF8F4] border border-[#E7E1D6] text-[11px] font-bold text-[#6B726E]">
-                            {venue.category} ·{' '}
-                            {venue.indoor ? 'Indoor' : 'Outdoor'}
+                            {venue.category} · {venue.indoor ? 'Indoor' : 'Outdoor'}
                           </span>
                         )}
 
@@ -1143,35 +1022,27 @@ export default function ItineraryTab({
                         {linkedPass && (
                           <button
                             type="button"
-                            onClick={() =>
-                              handleCopyCode(stop.id, linkedPass.code)
-                            }
+                            onClick={() => handleCopyCode(stop.id, linkedPass.code)}
                             className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-300 text-emerald-950 font-mono text-[10px] font-extrabold hover:bg-emerald-100"
                             title={`${linkedPass.provider} — click to copy code`}
                           >
                             {copiedCodeId === stop.id ? (
                               <>
-                                <Check className="h-2.5 w-2.5 text-emerald-700" />{' '}
-                                Copied!
+                                <Check className="h-2.5 w-2.5 text-emerald-700" /> Copied!
                               </>
                             ) : (
                               <>
-                                🎟 {linkedPass.code}{' '}
-                                <Copy className="h-2.5 w-2.5" />
+                                🎟 {linkedPass.code} <Copy className="h-2.5 w-2.5" />
                               </>
                             )}
                           </button>
                         )}
 
-                        {/* Quiet-mode conflict indicator dot */}
-                        {quietMode &&
-                          !isExpanded &&
-                          guardrails.some((g) => g.type === 'hours') && (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-100 text-rose-900 text-[10px] font-extrabold">
-                              <AlertTriangle className="h-2.5 w-2.5" /> Hours
-                              Alert
-                            </span>
-                          )}
+                        {quietMode && !isExpanded && guardrails.some((g) => g.type === 'hours') && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-100 text-rose-900 text-[10px] font-extrabold">
+                            <AlertTriangle className="h-2.5 w-2.5" /> Hours Alert
+                          </span>
+                        )}
 
                         {showRichBody && mobilityOn && venue && (
                           <span
@@ -1197,9 +1068,7 @@ export default function ItineraryTab({
                             }`}
                           >
                             <Heart className="h-2.5 w-2.5" />
-                            {extra.petFriendly
-                              ? `${care.pet.petName} Welcome`
-                              : 'No Pets'}
+                            {extra.petFriendly ? `${care.pet.petName} Welcome` : 'No Pets'}
                           </span>
                         )}
 
@@ -1212,9 +1081,7 @@ export default function ItineraryTab({
                             }`}
                           >
                             <Camera className="h-2.5 w-2.5" />
-                            {extra.droneAllowed
-                              ? 'Drone OK (CAA)'
-                              : 'No-Drone Zone'}
+                            {extra.droneAllowed ? 'Drone OK (CAA)' : 'No-Drone Zone'}
                           </span>
                         )}
 
@@ -1237,25 +1104,20 @@ export default function ItineraryTab({
 
                       <h4
                         onClick={() =>
-                          quietMode &&
-                          setExpandedStopId(isExpanded ? null : stop.id)
+                          quietMode && setExpandedStopId(isExpanded ? null : stop.id)
                         }
                         className={`text-sm sm:text-base font-extrabold text-[#16322B] mt-1 ${
                           stop.skipped ? 'line-through' : ''
-                        } ${
-                          quietMode ? 'cursor-pointer hover:text-[#C85A32]' : ''
-                        }`}
+                        } ${quietMode ? 'cursor-pointer hover:text-[#C85A32]' : ''}`}
                       >
                         {title}
                       </h4>
 
-                      {/* Rich Details Body (Hidden in Quiet Compact Mode until clicked!) */}
+                      {/* Rich Details Body */}
                       {showRichBody && (
                         <>
                           <p className="text-xs text-[#6B726E] mt-0.5">
-                            {venue?.neighborhood
-                              ? `${venue.neighborhood} · `
-                              : ''}
+                            {venue?.neighborhood ? `${venue.neighborhood} · ` : ''}
                             {stop.note || venue?.note}
                           </p>
 
@@ -1282,25 +1144,19 @@ export default function ItineraryTab({
                                   <AlertTriangle className="h-3.5 w-3.5 text-amber-600 shrink-0 mt-0.5" />
                                 )}
                                 <span>
-                                  <strong>Mobility:</strong>{' '}
-                                  {venue.mobilityNote}
+                                  <strong>Mobility:</strong> {venue.mobilityNote}
                                 </span>
                               </span>
                               {accessibleAlt && (
                                 <button
                                   type="button"
                                   onClick={() =>
-                                    actions.swapStopVenue(
-                                      day.id,
-                                      stop.id,
-                                      accessibleAlt.id
-                                    )
+                                    actions.swapStopVenue(day.id, stop.id, accessibleAlt.id)
                                   }
                                   className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-700 hover:bg-sky-800 text-white text-[10px] font-extrabold"
                                 >
                                   <Accessibility className="h-3 w-3" />
-                                  Swap to Step-Free:{' '}
-                                  {accessibleAlt.name.split(' ')[0]}...
+                                  Swap to Step-Free: {accessibleAlt.name.split(' ')[0]}...
                                 </button>
                               )}
                             </div>
@@ -1310,8 +1166,7 @@ export default function ItineraryTab({
                             <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-amber-900 bg-amber-50/70 border border-amber-200 rounded-lg px-2.5 py-1">
                               <Baby className="h-3.5 w-3.5 text-[#C85A32] shrink-0" />
                               <span>
-                                <strong>{care.infant.name}:</strong>{' '}
-                                {venue.babyNote}
+                                <strong>{care.infant.name}:</strong> {venue.babyNote}
                               </span>
                             </div>
                           )}
@@ -1320,8 +1175,7 @@ export default function ItineraryTab({
                             <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-emerald-950 bg-emerald-50/70 border border-emerald-200 rounded-lg px-2.5 py-1">
                               <Heart className="h-3.5 w-3.5 text-emerald-700 shrink-0" />
                               <span>
-                                <strong>{care.pet.petName}:</strong>{' '}
-                                {extra.petNote}
+                                <strong>{care.pet.petName}:</strong> {extra.petNote}
                               </span>
                             </div>
                           )}
@@ -1332,8 +1186,7 @@ export default function ItineraryTab({
                                 <strong>Dietary Check:</strong>{' '}
                                 {diningInfo?.allergyNote ||
                                   `Common allergens: ${
-                                    (extra?.allergens || []).join(', ') ||
-                                    'Verify with server'
+                                    (extra?.allergens || []).join(', ') || 'Verify with server'
                                   }`}
                               </span>
                               <button
@@ -1350,9 +1203,7 @@ export default function ItineraryTab({
                             <div className="mt-1.5 text-[11px] text-indigo-950 bg-indigo-50/70 border border-indigo-200 rounded-lg px-2.5 py-1">
                               <strong>📷 Photo Angle:</strong> {extra.photoTip}{' '}
                               {care.photo.hasDrone && (
-                                <span className="text-indigo-800">
-                                  · {extra.droneNote}
-                                </span>
+                                <span className="text-indigo-800">· {extra.droneNote}</span>
                               )}
                             </div>
                           )}
@@ -1360,18 +1211,11 @@ export default function ItineraryTab({
                           {memory && (
                             <div className="mt-1.5 inline-flex flex-wrap items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-950">
                               <span className="inline-flex items-center text-amber-500">
-                                {Array.from({ length: memory.rating || 5 }).map(
-                                  (_, i) => (
-                                    <Star
-                                      key={i}
-                                      className="h-3 w-3 fill-amber-400"
-                                    />
-                                  )
-                                )}
+                                {Array.from({ length: memory.rating || 5 }).map((_, i) => (
+                                  <Star key={i} className="h-3 w-3 fill-amber-400" />
+                                ))}
                               </span>
-                              {memory.note && (
-                                <span className="italic">"{memory.note}"</span>
-                              )}
+                              {memory.note && <span className="italic">"{memory.note}"</span>}
                             </div>
                           )}
 
@@ -1392,11 +1236,7 @@ export default function ItineraryTab({
                                     <button
                                       type="button"
                                       onClick={() =>
-                                        actions.fixStopTime(
-                                          day.id,
-                                          stop.id,
-                                          g.fixTime
-                                        )
+                                        actions.fixStopTime(day.id, stop.id, g.fixTime)
                                       }
                                       className="ml-1 px-2 py-0.5 rounded bg-rose-700 hover:bg-rose-800 text-white text-[10px] font-extrabold"
                                     >
@@ -1412,31 +1252,16 @@ export default function ItineraryTab({
                     </div>
                   </div>
 
-                  {/* Right: Cost, Votes & Quick Controls */}
+                  {/* Right: Cost & Quick Controls (No Voting Clutter) */}
                   <div className="flex flex-col items-end gap-2 shrink-0">
-                    {showRichBody && (
-                      <div className="flex items-center gap-2">
-                        {(venue?.costUSD || stop.costUSD) > 0 && (
-                          <span className="text-xs font-extrabold text-[#16322B]">
-                            {formatMoney(
-                              typeof stop.costUSD === 'number'
-                                ? stop.costUSD
-                                : venue.costUSD,
-                              state.currency
-                            )}
-                            /ea
-                          </span>
+                    {showRichBody && (venue?.costUSD || stop.costUSD) > 0 && (
+                      <span className="text-xs font-extrabold text-[#16322B]">
+                        {formatMoney(
+                          typeof stop.costUSD === 'number' ? stop.costUSD : venue.costUSD,
+                          state.currency
                         )}
-                        {!isAnchor && (
-                          <VoteBar
-                            itemId={stop.id}
-                            votes={state.votes}
-                            activeVoter={activeVoter}
-                            onVote={actions.castVote}
-                            compact
-                          />
-                        )}
-                      </div>
+                        /ea
+                      </span>
                     )}
 
                     <div className="flex flex-wrap items-center justify-end gap-1">
@@ -1462,18 +1287,14 @@ export default function ItineraryTab({
                         <>
                           <button
                             type="button"
-                            onClick={() =>
-                              actions.applyDominoShift(day.id, idx, 15)
-                            }
+                            onClick={() => actions.applyDominoShift(day.id, idx, 15)}
                             className="px-2 py-1 rounded-lg bg-orange-100 text-[#9A3D1C] text-[11px] font-extrabold"
                           >
                             +15m
                           </button>
                           <button
                             type="button"
-                            onClick={() =>
-                              actions.toggleSkipStop(day.id, stop.id)
-                            }
+                            onClick={() => actions.toggleSkipStop(day.id, stop.id)}
                             className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-bold"
                           >
                             {stop.skipped ? (
@@ -1491,16 +1312,10 @@ export default function ItineraryTab({
                       {(!isAnchor || quietMode) && (
                         <button
                           type="button"
-                          onClick={() =>
-                            setExpandedStopId(isExpanded ? null : stop.id)
-                          }
+                          onClick={() => setExpandedStopId(isExpanded ? null : stop.id)}
                           className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-[#E7E1D6] bg-[#FAF8F4] text-[11px] font-bold text-[#16322B]"
                         >
-                          {quietMode
-                            ? isExpanded
-                              ? 'Less'
-                              : 'Details'
-                            : 'Controls'}
+                          {quietMode ? (isExpanded ? 'Less' : 'Details') : 'Controls'}
                           {isExpanded ? (
                             <ChevronUp className="h-3 w-3" />
                           ) : (
@@ -1530,9 +1345,7 @@ export default function ItineraryTab({
                         </button>
                         <button
                           type="button"
-                          onClick={() =>
-                            actions.rejoinParallelTrack(day.id, stop.id)
-                          }
+                          onClick={() => actions.rejoinParallelTrack(day.id, stop.id)}
                           className="px-2 py-0.5 rounded-lg bg-[#FAF8F4] border border-[#E7E1D6] text-[11px] font-bold text-[#6B726E]"
                         >
                           Rejoin Group
@@ -1548,9 +1361,7 @@ export default function ItineraryTab({
                             .map(getTravelerLabel)
                             .join(', ')}
                         </div>
-                        <div className="text-xs font-extrabold text-[#16322B] mt-0.5">
-                          {title}
-                        </div>
+                        <div className="text-xs font-extrabold text-[#16322B] mt-0.5">{title}</div>
                       </div>
                       <div className="rounded-xl bg-amber-50/70 border border-amber-200 p-2.5">
                         <div className="flex items-center justify-between">
@@ -1562,11 +1373,7 @@ export default function ItineraryTab({
                           </span>
                           {stop.parallelTrack.secondaryCostUSD > 0 && (
                             <span className="text-[11px] font-bold text-amber-900">
-                              {formatMoney(
-                                stop.parallelTrack.secondaryCostUSD,
-                                state.currency
-                              )}
-                              /ea
+                              {formatMoney(stop.parallelTrack.secondaryCostUSD, state.currency)}/ea
                             </span>
                           )}
                         </div>
@@ -1605,19 +1412,15 @@ export default function ItineraryTab({
                           value={day.id}
                           onChange={(e) => {
                             if (e.target.value !== day.id) {
-                              actions.moveStopToDay(
-                                day.id,
-                                stop.id,
-                                e.target.value
-                              );
+                              actions.moveStopToDay(day.id, stop.id, e.target.value);
                             }
                           }}
                           className="px-2 py-1 rounded-lg border border-[#E7E1D6] bg-white text-xs font-bold text-[#16322B]"
                         >
                           {state.days.map((d) => (
                             <option key={d.id} value={d.id}>
-                              Day {d.dayNum} · {d.city} ({d.weather.tempF}°F,{' '}
-                              {d.weather.rainChance}% rain)
+                              Day {d.dayNum} · {d.city} ({d.weather.tempF}°F, {d.weather.rainChance}
+                              % rain)
                             </option>
                           ))}
                         </select>
@@ -1625,9 +1428,7 @@ export default function ItineraryTab({
 
                       <button
                         type="button"
-                        onClick={() =>
-                          actions.moveStopWithinDay(day.id, stop.id, 'up')
-                        }
+                        onClick={() => actions.moveStopWithinDay(day.id, stop.id, 'up')}
                         className="p-1.5 rounded-lg border border-[#E7E1D6] bg-[#FAF8F4] text-[#16322B]"
                         title="Move earlier"
                       >
@@ -1635,9 +1436,7 @@ export default function ItineraryTab({
                       </button>
                       <button
                         type="button"
-                        onClick={() =>
-                          actions.moveStopWithinDay(day.id, stop.id, 'down')
-                        }
+                        onClick={() => actions.moveStopWithinDay(day.id, stop.id, 'down')}
                         className="p-1.5 rounded-lg border border-[#E7E1D6] bg-[#FAF8F4] text-[#16322B]"
                         title="Move later"
                       >
@@ -1656,9 +1455,7 @@ export default function ItineraryTab({
                       {venue && (
                         <button
                           type="button"
-                          onClick={() =>
-                            setSwapStopId(isSwapping ? null : stop.id)
-                          }
+                          onClick={() => setSwapStopId(isSwapping ? null : stop.id)}
                           className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#E7E1D6] bg-[#FAF8F4] text-[#16322B] text-xs font-bold"
                         >
                           <Shuffle className="h-3.5 w-3.5 text-[#C85A32]" />
@@ -1686,11 +1483,7 @@ export default function ItineraryTab({
                             key={star}
                             type="button"
                             onClick={() =>
-                              actions.saveStopMemory(
-                                stop.id,
-                                star,
-                                memory?.note || ''
-                              )
+                              actions.saveStopMemory(stop.id, star, memory?.note || '')
                             }
                             className="p-0.5"
                           >
@@ -1708,11 +1501,7 @@ export default function ItineraryTab({
                         type="text"
                         value={memory?.note || ''}
                         onChange={(e) =>
-                          actions.saveStopMemory(
-                            stop.id,
-                            memory?.rating || 5,
-                            e.target.value
-                          )
+                          actions.saveStopMemory(stop.id, memory?.rating || 5, e.target.value)
                         }
                         placeholder="Add a 1-line favorite memory (feeds into Trip Wrapped!)..."
                         className="flex-1 px-2.5 py-1 rounded-lg border border-amber-300 bg-white text-xs text-[#16322B]"
@@ -1740,14 +1529,9 @@ export default function ItineraryTab({
                                 {alt.name}
                               </div>
                               <div className="text-[11px] text-[#6B726E]">
-                                {alt.category} ·{' '}
-                                {alt.indoor ? 'Indoor ✓' : 'Outdoor'}
+                                {alt.category} · {alt.indoor ? 'Indoor ✓' : 'Outdoor'}
                                 {mobilityOn
-                                  ? ` · ${
-                                      alt.stepFree
-                                        ? '♿ Step-Free'
-                                        : alt.terrain
-                                    }`
+                                  ? ` · ${alt.stepFree ? '♿ Step-Free' : alt.terrain}`
                                   : ''}
                                 {' · '}
                                 {alt.costUSD > 0
@@ -1767,9 +1551,7 @@ export default function ItineraryTab({
               {transit && (
                 <div className="flex items-center pl-6 sm:pl-9 py-1">
                   <div
-                    className={`w-0.5 ${
-                      quietMode ? 'h-5' : 'h-7'
-                    } mr-3 rounded-full ${
+                    className={`w-0.5 ${quietMode ? 'h-5' : 'h-7'} mr-3 rounded-full ${
                       transit.isImpossible ? 'bg-rose-500' : 'bg-[#D6CFC2]'
                     }`}
                   />
@@ -1803,8 +1585,7 @@ export default function ItineraryTab({
                           }
                           className="px-2 py-0.5 rounded-full bg-rose-700 hover:bg-rose-800 text-white text-[10px] font-extrabold"
                         >
-                          Shift next to{' '}
-                          {formatTime12(transit.recommendedStartTime)}
+                          Shift next to {formatTime12(transit.recommendedStartTime)}
                         </button>
                       </>
                     )}

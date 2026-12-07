@@ -1,6 +1,6 @@
 // ============================================================================
-// Roamly v35.2 — Upgraded Trip Overview Tab
-// Dynamic "+ Add Destination City" & Reorder Builder, 1-Click Shareable Link,
+// Roamly v35.3 — Trip Overview Tab (Vote-Free, Clean Collaborative Edition)
+// Dynamic "+ Add Destination City" & Reorder Builder, Shareable Link,
 // Spoken Scottish Pronunciation Guide, Zoomable Route Map, Lounges & Luggage
 // File: src/tabs/TripTab.jsx
 // ============================================================================
@@ -69,12 +69,11 @@ import {
   downloadTextFile,
 } from '../utils/exportAndParsers';
 import { computeHotelLoyalty } from '../engines/loyaltyBudget';
-import { VoteBar } from '../components/UiPrimitives';
 import InteractiveMap from '../components/InteractiveMap';
 
 const PIT_FILTERS = ['All', 'Castle', 'Viewpoint', 'EV', 'Coffee & Rest'];
 
-export default function TripTab({ state, activeVoter, actions }) {
+export default function TripTab({ state, actions }) {
   const [expandedLegId, setExpandedLegId] = useState('leg_inv_skye');
   const [pitFilter, setPitFilter] = useState('All');
   const [showRouteMap, setShowRouteMap] = useState(true);
@@ -97,10 +96,8 @@ export default function TripTab({ state, activeVoter, actions }) {
     (state.partners || []).map((p) => [p.id, Boolean(p.connected)])
   );
 
-  const arrivalHubInfo =
-    HUBS_BY_ID[state.arrivalHub.hubId] || TRANSPORT_HUBS[0];
-  const departureHubInfo =
-    HUBS_BY_ID[state.departureHub.hubId] || TRANSPORT_HUBS[0];
+  const arrivalHubInfo = HUBS_BY_ID[state.arrivalHub.hubId] || TRANSPORT_HUBS[0];
+  const departureHubInfo = HUBS_BY_ID[state.departureHub.hubId] || TRANSPORT_HUBS[0];
 
   const checkInReadyTime = fromMins(
     toMins(state.departureHub.departureTime || '17:30') -
@@ -121,17 +118,12 @@ export default function TripTab({ state, activeVoter, actions }) {
     unlocked: lounge.partnerIds.some((pid) => connectedMap[pid]),
   }));
 
-  const overnightCitiesCount = (state.cities || []).filter(
-    (c) => c.nights > 0
-  ).length;
+  const overnightCitiesCount = (state.cities || []).filter((c) => c.nights > 0).length;
 
   const renderPitIcon = (type) => {
-    if (type === 'Castle')
-      return <Landmark className="h-3.5 w-3.5 text-[#C85A32]" />;
-    if (type === 'EV')
-      return <BatteryCharging className="h-3.5 w-3.5 text-emerald-600" />;
-    if (type === 'Coffee & Rest')
-      return <Coffee className="h-3.5 w-3.5 text-amber-600" />;
+    if (type === 'Castle') return <Landmark className="h-3.5 w-3.5 text-[#C85A32]" />;
+    if (type === 'EV') return <BatteryCharging className="h-3.5 w-3.5 text-emerald-600" />;
+    if (type === 'Coffee & Rest') return <Coffee className="h-3.5 w-3.5 text-amber-600" />;
     return <Mountain className="h-3.5 w-3.5 text-sky-600" />;
   };
 
@@ -146,10 +138,7 @@ export default function TripTab({ state, activeVoter, actions }) {
   const handleSpeak = (phrase) => {
     setSpeakingId(phrase.id);
     speakPronunciation(phrase.speakText || phrase.term);
-    setTimeout(
-      () => setSpeakingId((cur) => (cur === phrase.id ? null : cur)),
-      1400
-    );
+    setTimeout(() => setSpeakingId((cur) => (cur === phrase.id ? null : cur)), 1400);
   };
 
   const handleAddPresetCity = (preset) => {
@@ -206,18 +195,14 @@ export default function TripTab({ state, activeVoter, actions }) {
                 <input
                   type="text"
                   value={state.tripTitle}
-                  onChange={(e) =>
-                    actions.updateTripMeta({ tripTitle: e.target.value })
-                  }
+                  onChange={(e) => actions.updateTripMeta({ tripTitle: e.target.value })}
                   className="px-3 py-1.5 rounded-xl bg-white text-[#16322B] text-sm font-extrabold min-w-[220px]"
                   placeholder="Trip Title"
                 />
                 <input
                   type="date"
                   value={state.startDate}
-                  onChange={(e) =>
-                    actions.updateTripMeta({ startDate: e.target.value })
-                  }
+                  onChange={(e) => actions.updateTripMeta({ startDate: e.target.value })}
                   className="px-3 py-1.5 rounded-xl bg-white text-[#16322B] text-xs font-extrabold"
                 />
                 <button
@@ -230,9 +215,7 @@ export default function TripTab({ state, activeVoter, actions }) {
               </div>
             ) : (
               <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-xl sm:text-2xl font-extrabold">
-                  {state.tripTitle}
-                </h2>
+                <h2 className="text-xl sm:text-2xl font-extrabold">{state.tripTitle}</h2>
                 <button
                   type="button"
                   onClick={() => setEditingMeta(true)}
@@ -267,10 +250,10 @@ export default function TripTab({ state, activeVoter, actions }) {
               type="button"
               onClick={() => actions.copyShareLink?.()}
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-500/25 hover:bg-emerald-500/40 text-white text-xs font-extrabold border border-emerald-300/40"
-              title="Copy a zero-backend shareable URL containing your full trip"
+              title="Copy a live cloud invite or shareable trip link"
             >
               <Share2 className="h-3.5 w-3.5" />
-              Copy Share Link
+              Share Trip
             </button>
 
             <button
@@ -284,9 +267,7 @@ export default function TripTab({ state, activeVoter, actions }) {
 
             <button
               type="button"
-              onClick={() =>
-                openPrintableTripSheet(state, VENUES_BY_ID, HOTELS_BY_ID)
-              }
+              onClick={() => openPrintableTripSheet(state, VENUES_BY_ID, HOTELS_BY_ID)}
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-bold border border-white/20"
             >
               <Printer className="h-3.5 w-3.5" />
@@ -341,15 +322,10 @@ export default function TripTab({ state, activeVoter, actions }) {
                 {arrivalHubInfo.name} ({arrivalHubInfo.code})
               </h3>
               <p className="text-xs text-[#6B726E] mt-0.5">
-                Lands{' '}
-                <strong>{formatTime12(state.arrivalHub.landingTime)}</strong> ·
-                Customs ({state.arrivalHub.customsMins}m) + Transfer (
-                {state.arrivalHub.transferMins}m) → City arrival ~
-                <strong>{formatTime12(arrivalClearTime)}</strong> · Room
-                Check-In{' '}
-                <strong>
-                  {formatTime12(state.arrivalHub.hotelCheckInTime)}
-                </strong>
+                Lands <strong>{formatTime12(state.arrivalHub.landingTime)}</strong> · Customs (
+                {state.arrivalHub.customsMins}m) + Transfer ({state.arrivalHub.transferMins}m) →
+                City arrival ~<strong>{formatTime12(arrivalClearTime)}</strong> · Room Check-In{' '}
+                <strong>{formatTime12(state.arrivalHub.hotelCheckInTime)}</strong>
               </p>
             </div>
           </div>
@@ -394,12 +370,11 @@ export default function TripTab({ state, activeVoter, actions }) {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 className="text-sm font-extrabold text-[#16322B]">
-            Route Cities & Stays ({overnightCitiesCount} Overnight Destinations
-            · {state.days.length} Days)
+            Route Cities & Stays ({overnightCitiesCount} Overnight Destinations ·{' '}
+            {state.days.length} Days)
           </h3>
           <p className="text-[11px] text-[#6B726E]">
-            Adjust nights, reorder destinations with ↑ / ↓, or add new Scottish
-            stops anytime.
+            Adjust nights, reorder destinations with ↑ / ↓, or add new Scottish stops anytime.
           </p>
         </div>
         <button
@@ -416,8 +391,7 @@ export default function TripTab({ state, activeVoter, actions }) {
       {showAddCity && (
         <div className="rounded-2xl bg-white border-2 border-[#16322B]/30 p-4 shadow-sm space-y-3">
           <div className="text-xs font-extrabold text-[#16322B]">
-            Quick-Add Curated Scotland Stops (auto-inserts a new Itinerary Day +
-            Map Pin):
+            Quick-Add Curated Scotland Stops (auto-inserts a new Itinerary Day + Map Pin):
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
             {SCOTLAND_ADDABLE_CITIES.map((preset) => (
@@ -428,9 +402,7 @@ export default function TripTab({ state, activeVoter, actions }) {
                 className="text-left p-3 rounded-xl bg-[#FAF8F4] hover:bg-emerald-50/70 border border-[#E7E1D6] hover:border-[#16322B] transition space-y-1"
               >
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-extrabold text-[#16322B]">
-                    {preset.name}
-                  </span>
+                  <span className="text-xs font-extrabold text-[#16322B]">{preset.name}</span>
                   <span className="px-2 py-0.5 rounded-full bg-[#16322B] text-white text-[10px] font-extrabold">
                     +1 Night
                   </span>
@@ -513,9 +485,7 @@ export default function TripTab({ state, activeVoter, actions }) {
                           <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#FAF8F4] border border-[#E7E1D6] text-xs font-extrabold text-[#16322B]">
                             <button
                               type="button"
-                              onClick={() =>
-                                actions.adjustCityNights(cityObj.id, -1)
-                              }
+                              onClick={() => actions.adjustCityNights(cityObj.id, -1)}
                               disabled={cityObj.nights <= 1}
                               className="p-0.5 rounded hover:bg-[#E7E1D6] disabled:opacity-35"
                               title="Remove 1 night"
@@ -523,14 +493,11 @@ export default function TripTab({ state, activeVoter, actions }) {
                               <Minus className="h-3 w-3" />
                             </button>
                             <span className="px-1">
-                              {cityObj.nights} Night
-                              {cityObj.nights > 1 ? 's' : ''}
+                              {cityObj.nights} Night{cityObj.nights > 1 ? 's' : ''}
                             </span>
                             <button
                               type="button"
-                              onClick={() =>
-                                actions.adjustCityNights(cityObj.id, 1)
-                              }
+                              onClick={() => actions.adjustCityNights(cityObj.id, 1)}
                               className="p-0.5 rounded hover:bg-[#E7E1D6]"
                               title="Add 1 night"
                             >
@@ -543,9 +510,7 @@ export default function TripTab({ state, activeVoter, actions }) {
                             <button
                               type="button"
                               disabled={!canMoveUp}
-                              onClick={() =>
-                                actions.reorderCity?.(cityObj.id, 'up')
-                              }
+                              onClick={() => actions.reorderCity?.(cityObj.id, 'up')}
                               className="p-1 rounded-lg border border-[#E7E1D6] bg-[#FAF8F4] hover:border-[#16322B] text-[#16322B] disabled:opacity-30"
                               title="Move destination earlier in route"
                             >
@@ -554,9 +519,7 @@ export default function TripTab({ state, activeVoter, actions }) {
                             <button
                               type="button"
                               disabled={!canMoveDown}
-                              onClick={() =>
-                                actions.reorderCity?.(cityObj.id, 'down')
-                              }
+                              onClick={() => actions.reorderCity?.(cityObj.id, 'down')}
                               className="p-1 rounded-lg border border-[#E7E1D6] bg-[#FAF8F4] hover:border-[#16322B] text-[#16322B] disabled:opacity-30"
                               title="Move destination later in route"
                             >
@@ -589,21 +552,11 @@ export default function TripTab({ state, activeVoter, actions }) {
                           onClick={() => actions.selectDayAndGoItinerary(d.id)}
                           className="px-2.5 py-1 rounded-lg bg-[#FAF8F4] hover:bg-[#EFECE4] border border-[#E7E1D6] text-xs font-bold text-[#16322B]"
                         >
-                          Day {d.dayNum} ({formatDateShort(d.date)}) ·{' '}
-                          {d.stops.length} stops →
+                          Day {d.dayNum} ({formatDateShort(d.date)}) · {d.stops.length} stops →
                         </button>
                       ))}
                     </div>
                   </div>
-
-                  {cityObj.nights > 0 && hotel && (
-                    <VoteBar
-                      itemId={hotel.id}
-                      votes={state.votes}
-                      activeVoter={activeVoter}
-                      onVote={actions.castVote}
-                    />
-                  )}
                 </div>
 
                 {/* Hotel & Loyalty Value Card */}
@@ -625,13 +578,13 @@ export default function TripTab({ state, activeVoter, actions }) {
                         </span>
                         <span className="text-[#6B726E]">or</span>
                         <span className="px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 font-bold text-amber-900">
-                          {loyalty.totalPoints.toLocaleString()} pts (
-                          {loyalty.cpp}¢/pt · {loyalty.verdict})
+                          {loyalty.totalPoints.toLocaleString()} pts ({loyalty.cpp}¢/pt ·{' '}
+                          {loyalty.verdict})
                         </span>
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 font-bold text-emerald-800">
                           <Award className="h-3 w-3" />+
-                          {formatMoney(hotel.perkValueUSD, state.currency)}{' '}
-                          {hotel.loyaltyProgram} Perks
+                          {formatMoney(hotel.perkValueUSD, state.currency)} {hotel.loyaltyProgram}{' '}
+                          Perks
                         </span>
                       </div>
 
@@ -639,8 +592,7 @@ export default function TripTab({ state, activeVoter, actions }) {
                         <p className="text-[11px] text-sky-950 bg-sky-50 border border-sky-200 rounded-lg px-2 py-1 flex items-center gap-1.5">
                           <Accessibility className="h-3.5 w-3.5 text-sky-700 shrink-0" />
                           <span>
-                            <strong>Accessibility:</strong>{' '}
-                            {hotel.accessibleReady}
+                            <strong>Accessibility:</strong> {hotel.accessibleReady}
                           </span>
                         </p>
                       )}
@@ -648,8 +600,7 @@ export default function TripTab({ state, activeVoter, actions }) {
                         <p className="text-[11px] text-amber-950 bg-amber-50/70 border border-amber-200 rounded-lg px-2 py-1 flex items-center gap-1.5">
                           <Baby className="h-3.5 w-3.5 text-[#C85A32] shrink-0" />
                           <span>
-                            <strong>{care.infant.name}:</strong>{' '}
-                            {hotel.babyReady}
+                            <strong>{care.infant.name}:</strong> {hotel.babyReady}
                           </span>
                         </p>
                       )}
@@ -657,8 +608,7 @@ export default function TripTab({ state, activeVoter, actions }) {
                         <p className="text-[11px] text-emerald-950 bg-emerald-50 border border-emerald-200 rounded-lg px-2 py-1 flex items-center gap-1.5">
                           <Heart className="h-3.5 w-3.5 text-emerald-700 shrink-0" />
                           <span>
-                            <strong>Pet-Friendly ({care.pet.petName}):</strong>{' '}
-                            {hotelExtra.petNote}
+                            <strong>Pet-Friendly ({care.pet.petName}):</strong> {hotelExtra.petNote}
                           </span>
                         </p>
                       )}
@@ -666,8 +616,7 @@ export default function TripTab({ state, activeVoter, actions }) {
                         <p className="text-[11px] text-teal-950 bg-teal-50 border border-teal-200 rounded-lg px-2 py-1 flex items-center gap-1.5">
                           <BatteryCharging className="h-3.5 w-3.5 text-teal-700 shrink-0" />
                           <span>
-                            <strong>Overnight EV Charging:</strong>{' '}
-                            {hotelExtra.evNote}
+                            <strong>Overnight EV Charging:</strong> {hotelExtra.evNote}
                           </span>
                         </p>
                       )}
@@ -683,9 +632,7 @@ export default function TripTab({ state, activeVoter, actions }) {
                             : 'bg-white text-[#16322B] border-[#E7E1D6] hover:border-[#16322B]'
                         }`}
                       >
-                        {cityObj.payMode === 'points'
-                          ? 'Using Points ✓'
-                          : 'Paying Cash (Switch)'}
+                        {cityObj.payMode === 'points' ? 'Using Points ✓' : 'Paying Cash (Switch)'}
                       </button>
                       <button
                         type="button"
@@ -705,9 +652,7 @@ export default function TripTab({ state, activeVoter, actions }) {
                   <div className="rounded-xl bg-white border border-[#E7E1D6] overflow-hidden shadow-sm">
                     <button
                       type="button"
-                      onClick={() =>
-                        setExpandedLegId(isLegExpanded ? null : nextLeg.id)
-                      }
+                      onClick={() => setExpandedLegId(isLegExpanded ? null : nextLeg.id)}
                       className="w-full px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 bg-[#FAF8F4]/70 hover:bg-[#FAF8F4] text-left"
                     >
                       <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -725,9 +670,7 @@ export default function TripTab({ state, activeVoter, actions }) {
                         )}
                       </div>
                       <div className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[#C85A32]">
-                        <span>
-                          Scenic Pit-Stop Radar ({nextLeg.pitStops.length})
-                        </span>
+                        <span>Scenic Pit-Stop Radar ({nextLeg.pitStops.length})</span>
                         {isLegExpanded ? (
                           <ChevronUp className="h-4 w-4" />
                         ) : (
@@ -744,11 +687,8 @@ export default function TripTab({ state, activeVoter, actions }) {
                               <BatteryCharging className="h-4 w-4 text-teal-700" />
                               <span>
                                 EV Range Check ({care.ev.vehicleModel}): Uses ~
-                                {evLeg.estBatteryUsePct}% battery ({evLeg.miles}{' '}
-                                mi) ·{' '}
-                                <strong>
-                                  Recommended: {evLeg.recommendedCharger}
-                                </strong>
+                                {evLeg.estBatteryUsePct}% battery ({evLeg.miles} mi) ·{' '}
+                                <strong>Recommended: {evLeg.recommendedCharger}</strong>
                               </span>
                             </div>
                           </div>
@@ -777,13 +717,9 @@ export default function TripTab({ state, activeVoter, actions }) {
 
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
                           {nextLeg.pitStops
-                            .filter(
-                              (p) => pitFilter === 'All' || p.type === pitFilter
-                            )
+                            .filter((p) => pitFilter === 'All' || p.type === pitFilter)
                             .map((ps) => {
-                              const targetDay = state.days.find(
-                                (d) => d.id === nextLeg.dayId
-                              );
+                              const targetDay = state.days.find((d) => d.id === nextLeg.dayId);
                               return (
                                 <div
                                   key={ps.id}
@@ -802,15 +738,13 @@ export default function TripTab({ state, activeVoter, actions }) {
                                       )}
                                     </div>
                                     <p className="text-[11px] text-[#6B726E]">
-                                      {ps.durationMins}m stop · +{ps.detourMins}
-                                      m off route · {ps.tags.join(' · ')}
+                                      {ps.durationMins}m stop · +{ps.detourMins}m off route ·{' '}
+                                      {ps.tags.join(' · ')}
                                     </p>
                                   </div>
                                   <button
                                     type="button"
-                                    onClick={() =>
-                                      actions.addPitStopToDay(nextLeg.dayId, ps)
-                                    }
+                                    onClick={() => actions.addPitStopToDay(nextLeg.dayId, ps)}
                                     className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#16322B] hover:bg-[#1E443B] text-white text-[11px] font-bold"
                                   >
                                     <Plus className="h-3 w-3" />
@@ -852,12 +786,8 @@ export default function TripTab({ state, activeVoter, actions }) {
               <p className="text-xs text-[#6B726E] mt-0.5 flex items-center gap-1.5 flex-wrap">
                 <Clock className="h-3.5 w-3.5 text-[#C85A32]" />
                 <span>
-                  Flight departs{' '}
-                  <strong>
-                    {formatTime12(state.departureHub.departureTime)}
-                  </strong>{' '}
-                  · Check-in lock at{' '}
-                  <strong>{formatTime12(checkInReadyTime)}</strong> (
+                  Flight departs <strong>{formatTime12(state.departureHub.departureTime)}</strong> ·
+                  Check-in lock at <strong>{formatTime12(checkInReadyTime)}</strong> (
                   {state.departureHub.checkInBufferMins}m buffer)
                 </span>
               </p>
@@ -879,8 +809,7 @@ export default function TripTab({ state, activeVoter, actions }) {
             <div className="text-xs font-extrabold text-[#16322B] flex items-center gap-1.5">
               <Award className="h-4 w-4 text-amber-600" />
               <span>
-                Smart Lounge Concierge at {departureHubInfo.code} (Matched to
-                Your Connected Cards)
+                Smart Lounge Concierge at {departureHubInfo.code} (Matched to Your Connected Cards)
               </span>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
@@ -894,18 +823,14 @@ export default function TripTab({ state, activeVoter, actions }) {
                   }`}
                 >
                   <div className="flex items-center justify-between gap-1">
-                    <span className="text-xs font-extrabold text-[#16322B]">
-                      {lounge.name}
-                    </span>
+                    <span className="text-xs font-extrabold text-[#16322B]">{lounge.name}</span>
                     {lounge.unlocked && (
                       <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-emerald-600 text-white text-[9px] font-extrabold">
                         <Check className="h-2.5 w-2.5" /> Unlocked
                       </span>
                     )}
                   </div>
-                  <div className="text-[11px] font-bold text-[#C85A32]">
-                    {lounge.location}
-                  </div>
+                  <div className="text-[11px] font-bold text-[#C85A32]">{lounge.location}</div>
                   <p className="text-[11px] text-[#6B726E]">{lounge.perks}</p>
                   <div className="text-[10px] font-semibold text-emerald-900">
                     {lounge.guestPolicy}
@@ -933,8 +858,7 @@ export default function TripTab({ state, activeVoter, actions }) {
                   Checkout Luggage Solver
                 </div>
                 <div className="text-[11px] text-[#6B726E]">
-                  11 AM checkout → 5:30 PM flight ({LUGGAGE_SOLVERS.length}{' '}
-                  options)
+                  11 AM checkout → 5:30 PM flight ({LUGGAGE_SOLVERS.length} options)
                 </div>
               </div>
             </div>
@@ -953,9 +877,7 @@ export default function TripTab({ state, activeVoter, actions }) {
                   className="p-2.5 rounded-xl bg-[#FAF8F4]/70 border border-[#E7E1D6] flex items-start justify-between gap-2"
                 >
                   <div className="space-y-0.5">
-                    <div className="text-xs font-extrabold text-[#16322B]">
-                      {opt.title}
-                    </div>
+                    <div className="text-xs font-extrabold text-[#16322B]">{opt.title}</div>
                     <p className="text-[11px] text-[#6B726E]">{opt.detail}</p>
                   </div>
                   <button
@@ -1012,23 +934,19 @@ export default function TripTab({ state, activeVoter, actions }) {
                   className="p-2.5 rounded-xl bg-[#FAF8F4]/70 border border-[#E7E1D6] space-y-1"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-extrabold text-[#16322B]">
-                      {item.title}
-                    </span>
+                    <span className="text-xs font-extrabold text-[#16322B]">{item.title}</span>
                     <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-950 text-[9px] font-extrabold">
                       {item.badge}
                     </span>
                   </div>
-                  <p className="text-[11px] text-[#6B726E] leading-relaxed">
-                    {item.tip}
-                  </p>
+                  <p className="text-[11px] text-[#6B726E] leading-relaxed">{item.tip}</p>
                 </div>
               ))}
             </div>
           )}
         </div>
 
-        {/* NEW v35.2: Spoken Scottish Pronunciation & Phrasebook Audio Guide */}
+        {/* Spoken Scottish Pronunciation & Phrasebook Audio Guide */}
         <div className="rounded-2xl bg-white border border-[#E7E1D6] overflow-hidden shadow-sm">
           <button
             type="button"
@@ -1063,13 +981,9 @@ export default function TripTab({ state, activeVoter, actions }) {
                   <div>
                     <div className="text-xs font-extrabold text-[#16322B]">
                       {ph.term}{' '}
-                      <span className="font-semibold text-[#C85A32]">
-                        ({ph.phonetic})
-                      </span>
+                      <span className="font-semibold text-[#C85A32]">({ph.phonetic})</span>
                     </div>
-                    <div className="text-[11px] text-[#6B726E]">
-                      {ph.meaning}
-                    </div>
+                    <div className="text-[11px] text-[#6B726E]">{ph.meaning}</div>
                   </div>
                   <button
                     type="button"

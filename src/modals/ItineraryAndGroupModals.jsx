@@ -1,5 +1,6 @@
 // ============================================================================
-// Roamly v34 — Guided Stop Discovery (with Care Add-On Filters & Terrain),
+// Roamly v35.3 — Clean, Vote-Free Modals:
+// Guided Stop Discovery (with Care Add-On Filters & Terrain),
 // Divide & Conquer Split Track, 6-Step Traveler Profile Quiz & Quick Editor
 // File: src/modals/ItineraryAndGroupModals.jsx
 // ============================================================================
@@ -23,18 +24,16 @@ import {
   QUIZ_DIET_OPTIONS,
 } from '../data/catalog';
 import { buildDaySuggestions } from '../engines/scheduleEngine';
-import { ModalShell, VoteBar } from '../components/UiPrimitives';
+import { ModalShell } from '../components/UiPrimitives';
 
 // ----------------------------------------------------------------------------
-// 1. CONTEXT-AWARE DISCOVER & ADD STOPS MODAL
+// 1. CONTEXT-AWARE DISCOVER & ADD STOPS MODAL (Vote-Free)
 // ----------------------------------------------------------------------------
 export function DiscoverStopModal({
   open,
   onClose,
   state,
   selectedDayId,
-  activeVoter,
-  onVote,
   onAddVenueStop,
   onAddCustomStop,
 }) {
@@ -64,14 +63,7 @@ export function DiscoverStopModal({
   );
 
   const filterChips = useMemo(() => {
-    const chips = [
-      'All',
-      'Dining',
-      'Culture',
-      'Sightseeing',
-      'Nature',
-      'Rain-Safe',
-    ];
+    const chips = ['All', 'Dining', 'Culture', 'Sightseeing', 'Nature', 'Rain-Safe'];
     if (mobilityOn) chips.push('Step-Free');
     if (infantOn) chips.push('Baby-Friendly');
     return chips;
@@ -99,13 +91,7 @@ export function DiscoverStopModal({
       costUSD: Number(customDraft.costUSD) || 0,
       note: customDraft.note.trim(),
     });
-    setCustomDraft({
-      title: '',
-      startTime: '15:30',
-      durationMins: 75,
-      costUSD: 0,
-      note: '',
-    });
+    setCustomDraft({ title: '', startTime: '15:30', durationMins: 75, costUSD: 0, note: '' });
     onClose();
   };
 
@@ -118,7 +104,6 @@ export function DiscoverStopModal({
       maxWidth="max-w-3xl"
     >
       <div className="space-y-4">
-        {/* Tabs: Guided Discovery vs Custom Stop */}
         <div className="flex items-center gap-2">
           <button
             type="button"
@@ -148,7 +133,6 @@ export function DiscoverStopModal({
 
         {tab === 'discover' && (
           <div className="space-y-3">
-            {/* Day Context Banner */}
             <div className="rounded-xl bg-emerald-50/70 border border-emerald-200 p-3 flex flex-wrap items-center gap-2 text-xs text-emerald-950 font-semibold">
               <span>Day {day.dayNum} Signals:</span>
               {discovery.gaps.length > 0 && (
@@ -169,8 +153,7 @@ export function DiscoverStopModal({
               )}
               {day.weather.rainChance >= 50 && (
                 <span className="px-2 py-0.5 rounded-full bg-sky-100 text-sky-900 font-bold">
-                  Rain Forecast ({day.weather.rainChance}%) — Boosting Indoor
-                  Picks
+                  Rain Forecast ({day.weather.rainChance}%) — Boosting Indoor Picks
                 </span>
               )}
               {mobilityOn && (
@@ -185,7 +168,6 @@ export function DiscoverStopModal({
               )}
             </div>
 
-            {/* Category Filters */}
             <div className="flex flex-wrap gap-1.5">
               {filterChips.map((f) => (
                 <button
@@ -203,109 +185,94 @@ export function DiscoverStopModal({
               ))}
             </div>
 
-            {/* Suggestion Cards */}
             <div className="space-y-2.5">
               {filteredSuggestions.length === 0 ? (
                 <p className="text-xs text-[#6B726E] py-4 text-center">
-                  All matching catalog venues for {day.city} are already on Day{' '}
-                  {day.dayNum} — try another filter or add a Custom Stop!
+                  All matching catalog venues for {day.city} are already on Day {day.dayNum} — try
+                  another filter or add a Custom Stop!
                 </p>
               ) : (
-                filteredSuggestions.map(
-                  ({ venue, matchScore, reasons, suggestedTime }) => {
-                    const chosenTime = timeOverrides[venue.id] || suggestedTime;
-                    return (
-                      <div
-                        key={venue.id}
-                        className="rounded-xl bg-white border border-[#E7E1D6] p-3.5 space-y-2 shadow-sm"
-                      >
-                        <div className="flex flex-wrap items-start justify-between gap-2">
-                          <div>
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900 text-[10px] font-extrabold">
-                                {matchScore}% Match
-                              </span>
-                              <span className="text-[11px] font-bold text-[#6B726E]">
-                                {venue.category} · {venue.neighborhood} ·{' '}
-                                {venue.costUSD > 0
-                                  ? formatMoney(venue.costUSD, state.currency)
-                                  : 'Free'}
-                              </span>
-                              {mobilityOn && (
-                                <span
-                                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-extrabold ${
-                                    venue.stepFree
-                                      ? 'bg-sky-50 border-sky-300 text-sky-900'
-                                      : 'bg-amber-50 border-amber-300 text-amber-900'
-                                  }`}
-                                >
-                                  <Accessibility className="h-3 w-3" />
-                                  {venue.terrain}
-                                </span>
-                              )}
-                            </div>
-                            <h4 className="text-sm font-extrabold text-[#16322B] mt-1">
-                              {venue.name}
-                            </h4>
-                            <p className="text-xs text-[#6B726E] mt-0.5">
-                              {venue.note}
-                            </p>
-                            {mobilityOn && venue.mobilityNote && (
-                              <p className="text-[11px] text-sky-900 mt-1">
-                                <strong>Mobility:</strong> {venue.mobilityNote}
-                              </p>
-                            )}
-                          </div>
+                filteredSuggestions.map(({ venue, matchScore, reasons, suggestedTime }) => {
+                  const chosenTime = timeOverrides[venue.id] || suggestedTime;
+                  return (
+                    <div
+                      key={venue.id}
+                      className="rounded-xl bg-white border border-[#E7E1D6] p-3.5 space-y-2 shadow-sm"
+                    >
+                      <div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900 text-[10px] font-extrabold">
+                            {matchScore}% Match
+                          </span>
+                          <span className="text-[11px] font-bold text-[#6B726E]">
+                            {venue.category} · {venue.neighborhood} ·{' '}
+                            {venue.costUSD > 0
+                              ? formatMoney(venue.costUSD, state.currency)
+                              : 'Free'}
+                          </span>
+                          {mobilityOn && (
+                            <span
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-extrabold ${
+                                venue.stepFree
+                                  ? 'bg-sky-50 border-sky-300 text-sky-900'
+                                  : 'bg-amber-50 border-amber-300 text-amber-900'
+                              }`}
+                            >
+                              <Accessibility className="h-3 w-3" />
+                              {venue.terrain}
+                            </span>
+                          )}
+                        </div>
+                        <h4 className="text-sm font-extrabold text-[#16322B] mt-1">
+                          {venue.name}
+                        </h4>
+                        <p className="text-xs text-[#6B726E] mt-0.5">{venue.note}</p>
+                        {mobilityOn && venue.mobilityNote && (
+                          <p className="text-[11px] text-sky-900 mt-1">
+                            <strong>Mobility:</strong> {venue.mobilityNote}
+                          </p>
+                        )}
+                      </div>
 
-                          <VoteBar
-                            itemId={venue.id}
-                            votes={state.votes}
-                            activeVoter={activeVoter}
-                            onVote={onVote}
-                            compact
-                          />
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#E7E1D6]">
+                        <div className="flex flex-wrap gap-1">
+                          {reasons.map((r, i) => (
+                            <span
+                              key={i}
+                              className="px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-[10px] font-bold text-amber-900"
+                            >
+                              ✓ {r}
+                            </span>
+                          ))}
                         </div>
 
-                        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#E7E1D6]">
-                          <div className="flex flex-wrap gap-1">
-                            {reasons.map((r, i) => (
-                              <span
-                                key={i}
-                                className="px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-[10px] font-bold text-amber-900"
-                              >
-                                ✓ {r}
-                              </span>
-                            ))}
-                          </div>
-
-                          <div className="flex items-center gap-2">
-                            <input
-                              type="time"
-                              value={chosenTime}
-                              onChange={(e) =>
-                                setTimeOverrides((prev) => ({
-                                  ...prev,
-                                  [venue.id]: e.target.value,
-                                }))
-                              }
-                              className="px-2 py-1 rounded-lg border border-[#E7E1D6] bg-[#FAF8F4] text-xs font-bold text-[#16322B]"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => {
-                                onAddVenueStop(day.id, venue, chosenTime);
-                                onClose();
-                              }}
-                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#16322B] hover:bg-[#1E443B] text-white text-xs font-extrabold"
-                            >
-                              <Plus className="h-3.5 w-3.5" /> Add Stop
-                            </button>
-                          </div>
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="time"
+                            value={chosenTime}
+                            onChange={(e) =>
+                              setTimeOverrides((prev) => ({
+                                ...prev,
+                                [venue.id]: e.target.value,
+                              }))
+                            }
+                            className="px-2 py-1 rounded-lg border border-[#E7E1D6] bg-[#FAF8F4] text-xs font-bold text-[#16322B]"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onAddVenueStop(day.id, venue, chosenTime);
+                              onClose();
+                            }}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#16322B] hover:bg-[#1E443B] text-white text-xs font-extrabold"
+                          >
+                            <Plus className="h-3.5 w-3.5" /> Add Stop
+                          </button>
                         </div>
                       </div>
-                    );
-                  }
-                )
+                    </div>
+                  );
+                })
               )}
             </div>
           </div>
@@ -319,9 +286,7 @@ export function DiscoverStopModal({
                 type="text"
                 required
                 value={customDraft.title}
-                onChange={(e) =>
-                  setCustomDraft({ ...customDraft, title: e.target.value })
-                }
+                onChange={(e) => setCustomDraft({ ...customDraft, title: e.target.value })}
                 placeholder="e.g., Sunset Photo Walk at Calton Hill"
                 className="w-full px-3 py-2 rounded-xl border border-[#E7E1D6] bg-white text-xs font-bold text-[#16322B]"
               />
@@ -332,12 +297,7 @@ export function DiscoverStopModal({
                 <input
                   type="time"
                   value={customDraft.startTime}
-                  onChange={(e) =>
-                    setCustomDraft({
-                      ...customDraft,
-                      startTime: e.target.value,
-                    })
-                  }
+                  onChange={(e) => setCustomDraft({ ...customDraft, startTime: e.target.value })}
                   className="w-full px-3 py-2 rounded-xl border border-[#E7E1D6] bg-white text-xs font-bold text-[#16322B]"
                 />
               </label>
@@ -349,10 +309,7 @@ export function DiscoverStopModal({
                   step="15"
                   value={customDraft.durationMins}
                   onChange={(e) =>
-                    setCustomDraft({
-                      ...customDraft,
-                      durationMins: e.target.value,
-                    })
+                    setCustomDraft({ ...customDraft, durationMins: e.target.value })
                   }
                   className="w-full px-3 py-2 rounded-xl border border-[#E7E1D6] bg-white text-xs font-bold text-[#16322B]"
                 />
@@ -363,9 +320,7 @@ export function DiscoverStopModal({
                   type="number"
                   min="0"
                   value={customDraft.costUSD}
-                  onChange={(e) =>
-                    setCustomDraft({ ...customDraft, costUSD: e.target.value })
-                  }
+                  onChange={(e) => setCustomDraft({ ...customDraft, costUSD: e.target.value })}
                   className="w-full px-3 py-2 rounded-xl border border-[#E7E1D6] bg-white text-xs font-bold text-[#16322B]"
                 />
               </label>
@@ -375,9 +330,7 @@ export function DiscoverStopModal({
               <textarea
                 rows={2}
                 value={customDraft.note}
-                onChange={(e) =>
-                  setCustomDraft({ ...customDraft, note: e.target.value })
-                }
+                onChange={(e) => setCustomDraft({ ...customDraft, note: e.target.value })}
                 placeholder="Optional reservations, parking, accessibility or rest notes..."
                 className="w-full px-3 py-2 rounded-xl border border-[#E7E1D6] bg-white text-xs text-[#16322B]"
               />
@@ -427,8 +380,7 @@ export function SplitTrackModal({ modal, state, onClose, onSave }) {
         secondaryTravelers: allIds.slice(1),
         secondaryVenueId: '',
         secondaryTitle: 'Cozy Local Café & Stroll',
-        secondaryNote:
-          'Relaxed parallel option before rejoining for the next stop.',
+        secondaryNote: 'Relaxed parallel option before rejoining for the next stop.',
         secondaryCostUSD: 20,
       });
     }
@@ -438,11 +390,8 @@ export function SplitTrackModal({ modal, state, onClose, onSave }) {
 
   const day = state.days.find((d) => d.id === modal.dayId);
   const stopTitle =
-    (modal.stop.venueId && VENUES_BY_ID[modal.stop.venueId]?.name) ||
-    modal.stop.title;
-  const cityVenues = VENUES.filter(
-    (v) => v.city === day?.city && v.id !== modal.stop.venueId
-  );
+    (modal.stop.venueId && VENUES_BY_ID[modal.stop.venueId]?.name) || modal.stop.title;
+  const cityVenues = VENUES.filter((v) => v.city === day?.city && v.id !== modal.stop.venueId);
 
   const allPeople = [
     ...state.travelers.map((t) => ({ id: t.id, name: t.name })),
@@ -453,19 +402,13 @@ export function SplitTrackModal({ modal, state, onClose, onSave }) {
     if (targetTrack === 'A') {
       setDraft((d) => ({
         ...d,
-        primaryTravelers: Array.from(
-          new Set([...d.primaryTravelers, personId])
-        ),
-        secondaryTravelers: d.secondaryTravelers.filter(
-          (id) => id !== personId
-        ),
+        primaryTravelers: Array.from(new Set([...d.primaryTravelers, personId])),
+        secondaryTravelers: d.secondaryTravelers.filter((id) => id !== personId),
       }));
     } else {
       setDraft((d) => ({
         ...d,
-        secondaryTravelers: Array.from(
-          new Set([...d.secondaryTravelers, personId])
-        ),
+        secondaryTravelers: Array.from(new Set([...d.secondaryTravelers, personId])),
         primaryTravelers: d.primaryTravelers.filter((id) => id !== personId),
       }));
     }
@@ -476,9 +419,7 @@ export function SplitTrackModal({ modal, state, onClose, onSave }) {
       open={Boolean(modal)}
       onClose={onClose}
       title="Divide & Conquer — Parallel Track Split"
-      subtitle={`Splitting "${stopTitle}" at ${formatTime12(
-        modal.stop.startTime
-      )}`}
+      subtitle={`Splitting "${stopTitle}" at ${formatTime12(modal.stop.startTime)}`}
       maxWidth="max-w-xl"
     >
       <div className="space-y-4">
@@ -489,10 +430,7 @@ export function SplitTrackModal({ modal, state, onClose, onSave }) {
           {allPeople.map((p) => {
             const inA = draft.primaryTravelers.includes(p.id);
             return (
-              <div
-                key={p.id}
-                className="flex items-center justify-between text-xs py-1"
-              >
+              <div key={p.id} className="flex items-center justify-between text-xs py-1">
                 <span className="font-bold text-[#16322B]">{p.name}</span>
                 <div className="flex gap-1.5">
                   <button
@@ -523,7 +461,6 @@ export function SplitTrackModal({ modal, state, onClose, onSave }) {
           })}
         </div>
 
-        {/* Pick Quick City Venue for Track B */}
         <label className="block text-xs font-bold text-[#6B726E] space-y-1">
           <span>Quick-Pick a {day?.city} Venue for Track B (Optional)</span>
           <select
@@ -542,19 +479,12 @@ export function SplitTrackModal({ modal, state, onClose, onSave }) {
             }}
             className="w-full px-3 py-2 rounded-xl border border-[#E7E1D6] bg-white text-xs font-bold text-[#16322B]"
           >
-            <option value="">
-              -- Choose a suggested venue or type custom below --
-            </option>
+            <option value="">-- Choose a suggested venue or type custom below --</option>
             {cityVenues.map((v) => (
               <option key={v.id} value={v.id}>
                 {v.name} ({v.category}
-                {mobilityOn
-                  ? ` · ${v.stepFree ? 'Step-Free ✓' : v.terrain}`
-                  : ''}
-                {infantOn
-                  ? ` · ${v.babyFriendly ? 'Baby-Friendly ✓' : 'Adult'}`
-                  : ''}
-                )
+                {mobilityOn ? ` · ${v.stepFree ? 'Step-Free ✓' : v.terrain}` : ''}
+                {infantOn ? ` · ${v.babyFriendly ? 'Baby-Friendly ✓' : 'Adult'}` : ''})
               </option>
             ))}
           </select>
@@ -566,9 +496,7 @@ export function SplitTrackModal({ modal, state, onClose, onSave }) {
             <input
               type="text"
               value={draft.secondaryTitle}
-              onChange={(e) =>
-                setDraft({ ...draft, secondaryTitle: e.target.value })
-              }
+              onChange={(e) => setDraft({ ...draft, secondaryTitle: e.target.value })}
               className="w-full px-3 py-2 rounded-xl border border-[#E7E1D6] bg-white text-xs font-bold text-[#16322B]"
             />
           </label>
@@ -579,10 +507,7 @@ export function SplitTrackModal({ modal, state, onClose, onSave }) {
               min="0"
               value={draft.secondaryCostUSD}
               onChange={(e) =>
-                setDraft({
-                  ...draft,
-                  secondaryCostUSD: Number(e.target.value) || 0,
-                })
+                setDraft({ ...draft, secondaryCostUSD: Number(e.target.value) || 0 })
               }
               className="w-full px-3 py-2 rounded-xl border border-[#E7E1D6] bg-white text-xs font-bold text-[#16322B]"
             />
@@ -594,9 +519,7 @@ export function SplitTrackModal({ modal, state, onClose, onSave }) {
           <input
             type="text"
             value={draft.secondaryNote}
-            onChange={(e) =>
-              setDraft({ ...draft, secondaryNote: e.target.value })
-            }
+            onChange={(e) => setDraft({ ...draft, secondaryNote: e.target.value })}
             className="w-full px-3 py-2 rounded-xl border border-[#E7E1D6] bg-white text-xs text-[#16322B]"
           />
         </label>
@@ -661,10 +584,7 @@ export function TravelerQuizModal({ modal, onClose, onSaveTraveler }) {
     setDraft((d) => {
       const cur = d[field] || [];
       const exists = cur.includes(value);
-      return {
-        ...d,
-        [field]: exists ? cur.filter((x) => x !== value) : [...cur, value],
-      };
+      return { ...d, [field]: exists ? cur.filter((x) => x !== value) : [...cur, value] };
     });
   };
 
@@ -677,10 +597,7 @@ export function TravelerQuizModal({ modal, onClose, onSaveTraveler }) {
       )
         .slice(0, 3)
         .join(', ')}.`;
-    onSaveTraveler(
-      { ...draft, name: cleanName, styleSummary: summary },
-      Boolean(modal.traveler)
-    );
+    onSaveTraveler({ ...draft, name: cleanName, styleSummary: summary }, Boolean(modal.traveler));
     onClose();
   };
 
@@ -756,18 +673,9 @@ export function TravelerQuizModal({ modal, onClose, onSaveTraveler }) {
             </h4>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               {[
-                {
-                  id: 'Relaxed',
-                  desc: '1–2 key stops + long coffee & rest breaks',
-                },
-                {
-                  id: 'Balanced',
-                  desc: '2–3 well-spaced highlights with downtime',
-                },
-                {
-                  id: 'Packed',
-                  desc: 'Maximize every daylight hour & viewpoint',
-                },
+                { id: 'Relaxed', desc: '1–2 key stops + long coffee & rest breaks' },
+                { id: 'Balanced', desc: '2–3 well-spaced highlights with downtime' },
+                { id: 'Packed', desc: 'Maximize every daylight hour & viewpoint' },
               ].map((p) => (
                 <button
                   key={p.id}
@@ -782,9 +690,7 @@ export function TravelerQuizModal({ modal, onClose, onSaveTraveler }) {
                   <div className="text-xs font-extrabold">{p.id}</div>
                   <div
                     className={`text-[11px] mt-1 ${
-                      draft.pace === p.id
-                        ? 'text-emerald-200'
-                        : 'text-[#6B726E]'
+                      draft.pace === p.id ? 'text-emerald-200' : 'text-[#6B726E]'
                     }`}
                   >
                     {p.desc}
@@ -905,9 +811,7 @@ export function TravelerQuizModal({ modal, onClose, onSaveTraveler }) {
               <input
                 type="text"
                 value={draft.styleSummary}
-                onChange={(e) =>
-                  setDraft({ ...draft, styleSummary: e.target.value })
-                }
+                onChange={(e) => setDraft({ ...draft, styleSummary: e.target.value })}
                 placeholder="e.g., Loves misty castles, cozy bookshops & great coffee."
                 className="w-full px-3 py-2 rounded-xl border border-[#E7E1D6] bg-white text-xs text-[#16322B]"
               />
@@ -980,10 +884,7 @@ export function TravelerEditModal({ modal, onClose, onSaveTraveler }) {
   const handleSubmit = (e) => {
     e.preventDefault();
     if (!draft.name.trim()) return;
-    onSaveTraveler(
-      { ...draft, name: draft.name.trim() },
-      Boolean(modal.traveler)
-    );
+    onSaveTraveler({ ...draft, name: draft.name.trim() }, Boolean(modal.traveler));
     onClose();
   };
 
@@ -991,9 +892,7 @@ export function TravelerEditModal({ modal, onClose, onSaveTraveler }) {
     <ModalShell
       open={Boolean(modal)}
       onClose={onClose}
-      title={
-        modal.traveler ? `Edit ${modal.traveler.name}` : 'Quick Add Traveler'
-      }
+      title={modal.traveler ? `Edit ${modal.traveler.name}` : 'Quick Add Traveler'}
       subtitle="Update profile details directly or retake the 6-step quiz anytime."
       maxWidth="max-w-md"
     >
@@ -1034,9 +933,7 @@ export function TravelerEditModal({ modal, onClose, onSaveTraveler }) {
             <span>Budget Tier</span>
             <select
               value={draft.budgetTier}
-              onChange={(e) =>
-                setDraft({ ...draft, budgetTier: e.target.value })
-              }
+              onChange={(e) => setDraft({ ...draft, budgetTier: e.target.value })}
               className="w-full px-3 py-2 rounded-xl border border-[#E7E1D6] bg-white text-xs font-bold text-[#16322B]"
             >
               <option>Smart Value</option>
@@ -1051,9 +948,7 @@ export function TravelerEditModal({ modal, onClose, onSaveTraveler }) {
           <textarea
             rows={2}
             value={draft.styleSummary}
-            onChange={(e) =>
-              setDraft({ ...draft, styleSummary: e.target.value })
-            }
+            onChange={(e) => setDraft({ ...draft, styleSummary: e.target.value })}
             className="w-full px-3 py-2 rounded-xl border border-[#E7E1D6] bg-white text-xs text-[#16322B]"
           />
         </label>

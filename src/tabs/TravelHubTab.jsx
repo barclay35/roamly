@@ -1,7 +1,7 @@
 // ============================================================================
-// Roamly v35.2 — Upgraded Travel Hub Tab
-// Adds Personal Item / Carry-On / Checked Bag Sorter & TSA/UK Aviation Safety
-// Compliance Alerts inside Smart Packing alongside 55+ Accounts, Hotels & Lounges
+// Roamly v35.3 — Clean, Vote-Free Travel Hub Tab
+// 55+ Connected Sites, Hotels & Points (with 6-Add-On Intel), Private & Group
+// Tours, Smart Packing & Bag Sorter (TSA/UK Alerts) & Arrival/Lounges/Delay
 // File: src/tabs/TravelHubTab.jsx
 // ============================================================================
 
@@ -26,7 +26,6 @@ import {
   ShoppingBag,
   Trash2,
   Edit3,
-  Clock,
   ShieldCheck,
   ShieldAlert,
   Star,
@@ -34,18 +33,13 @@ import {
   Briefcase,
   AlertTriangle,
 } from 'lucide-react';
-import {
-  formatMoney,
-  formatTime12,
-  formatDateShort,
-} from '../utils/formatters';
+import { formatMoney, formatTime12, formatDateShort } from '../utils/formatters';
 import { HOTELS, TOURS_CATALOG } from '../data/catalog';
 import { PARTNER_CATEGORIES } from '../data/partners';
 import { HUBS_BY_ID, TRANSPORT_HUBS } from '../data/hubs';
 import { AIRPORT_LOUNGES, HOTEL_EXTRA_META } from '../data/ultimateData';
 import { computeHotelLoyalty } from '../engines/loyaltyBudget';
 import { buildSmartPackingAndCountdown } from '../engines/scheduleEngine';
-import { VoteBar } from '../components/UiPrimitives';
 
 const HUB_SUBTABS = [
   { id: 'accounts', label: '55+ Connected Sites', icon: Link2 },
@@ -123,7 +117,6 @@ export default function TravelHubTab({
   state,
   hubSubTab,
   setHubSubTab,
-  activeVoter,
   bookingQueue,
   actions,
 }) {
@@ -141,10 +134,7 @@ export default function TravelHubTab({
   const activeAddOnCount = Object.values(care).filter((c) => c?.enabled).length;
 
   const connectedMap = useMemo(
-    () =>
-      Object.fromEntries(
-        (state.partners || []).map((p) => [p.id, Boolean(p.connected)])
-      ),
+    () => Object.fromEntries((state.partners || []).map((p) => [p.id, Boolean(p.connected)])),
     [state.partners]
   );
 
@@ -196,9 +186,7 @@ export default function TravelHubTab({
 
   const visiblePacking = useMemo(
     () =>
-      enrichedPacking.filter(
-        (it) => bagFilter === 'All' || it.bag === bagFilter
-      ),
+      enrichedPacking.filter((it) => bagFilter === 'All' || it.bag === bagFilter),
     [enrichedPacking, bagFilter]
   );
 
@@ -211,13 +199,9 @@ export default function TravelHubTab({
     return Object.entries(map);
   }, [visiblePacking]);
 
-  const packedCount = packingItems.filter(
-    (item) => state.packingChecked?.[item.id]
-  ).length;
-  const arrivalHubInfo =
-    HUBS_BY_ID[state.arrivalHub.hubId] || TRANSPORT_HUBS[0];
-  const departureHubInfo =
-    HUBS_BY_ID[state.departureHub.hubId] || TRANSPORT_HUBS[0];
+  const packedCount = packingItems.filter((item) => state.packingChecked?.[item.id]).length;
+  const arrivalHubInfo = HUBS_BY_ID[state.arrivalHub.hubId] || TRANSPORT_HUBS[0];
+  const departureHubInfo = HUBS_BY_ID[state.departureHub.hubId] || TRANSPORT_HUBS[0];
 
   const matchedLounges = (
     AIRPORT_LOUNGES[state.departureHub.hubId] ||
@@ -237,10 +221,8 @@ export default function TravelHubTab({
   };
 
   const bagBadgeCls = (bag) => {
-    if (bag === 'Personal Item')
-      return 'bg-indigo-50 border-indigo-200 text-indigo-900';
-    if (bag === 'Carry-On')
-      return 'bg-emerald-50 border-emerald-200 text-emerald-900';
+    if (bag === 'Personal Item') return 'bg-indigo-50 border-indigo-200 text-indigo-900';
+    if (bag === 'Carry-On') return 'bg-emerald-50 border-emerald-200 text-emerald-900';
     return 'bg-amber-50 border-amber-200 text-amber-950';
   };
 
@@ -292,10 +274,8 @@ export default function TravelHubTab({
                   Connected Travel Sites & Loyalty Programs
                 </h3>
                 <p className="text-xs text-[#6B726E] mt-0.5">
-                  <strong>{connectedCount}</strong> of{' '}
-                  {(state.partners || []).length} platforms linked —
-                  auto-unlocking elite perks, airport lounges & points
-                  valuations.
+                  <strong>{connectedCount}</strong> of {(state.partners || []).length} platforms
+                  linked — auto-unlocking elite perks, airport lounges & points valuations.
                 </p>
               </div>
               <button
@@ -383,7 +363,7 @@ export default function TravelHubTab({
         </div>
       )}
 
-      {/* SUB-TAB 2: HOTELS & POINTS VALUE OPTIMIZER */}
+      {/* SUB-TAB 2: HOTELS & POINTS VALUE OPTIMIZER (Vote-Free) */}
       {hubSubTab === 'hotels' && (
         <div className="space-y-4">
           <div className="rounded-2xl bg-white border border-[#E7E1D6] p-4 shadow-sm">
@@ -391,9 +371,8 @@ export default function TravelHubTab({
               Hotels & Points Value Optimizer (Cash vs. Points)
             </h3>
             <p className="text-xs text-[#6B726E] mt-0.5">
-              Compare nightly cash vs. points redemptions, live cents-per-point
-              (¢/pt) ratings, and stacked Elite / Chase & Amex Fine Hotels &
-              Resorts perks.
+              Compare nightly cash vs. points redemptions, live cents-per-point (¢/pt) ratings,
+              and stacked Elite / Chase & Amex Fine Hotels & Resorts perks.
             </p>
           </div>
 
@@ -434,20 +413,9 @@ export default function TravelHubTab({
                           {hotel.rating}
                         </span>
                       </div>
-                      <h4 className="text-sm font-extrabold text-[#16322B] mt-1">
-                        {hotel.name}
-                      </h4>
-                      <p className="text-[11px] text-[#6B726E]">
-                        {hotel.neighborhood}
-                      </p>
+                      <h4 className="text-sm font-extrabold text-[#16322B] mt-1">{hotel.name}</h4>
+                      <p className="text-[11px] text-[#6B726E]">{hotel.neighborhood}</p>
                     </div>
-                    <VoteBar
-                      itemId={hotel.id}
-                      votes={state.votes}
-                      activeVoter={activeVoter}
-                      onVote={actions.castVote}
-                      compact
-                    />
                   </div>
 
                   <div className="grid grid-cols-2 gap-2">
@@ -469,9 +437,7 @@ export default function TravelHubTab({
                       <div className="text-sm font-extrabold text-amber-950">
                         {loyalty.totalPoints.toLocaleString()} pts
                       </div>
-                      <div className="text-[11px] font-bold text-amber-800">
-                        {loyalty.verdict}
-                      </div>
+                      <div className="text-[11px] font-bold text-amber-800">{loyalty.verdict}</div>
                     </div>
                   </div>
 
@@ -480,13 +446,9 @@ export default function TravelHubTab({
                       <span className="inline-flex items-center gap-1">
                         <Award className="h-3.5 w-3.5 text-emerald-600" />
                         {hotel.loyaltyProgram}{' '}
-                        {loyalty.isConnected
-                          ? '(Linked ✓)'
-                          : '(Link to unlock)'}
+                        {loyalty.isConnected ? '(Linked ✓)' : '(Link to unlock)'}
                       </span>
-                      <span>
-                        +{formatMoney(hotel.perkValueUSD, state.currency)} value
-                      </span>
+                      <span>+{formatMoney(hotel.perkValueUSD, state.currency)} value</span>
                     </div>
                     <ul className="text-[11px] text-[#6B726E] list-disc pl-4 space-y-0.5">
                       {hotel.elitePerks.map((perk, idx) => (
@@ -517,8 +479,7 @@ export default function TravelHubTab({
                     <div className="text-[11px] text-emerald-950 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1.5 flex items-start gap-1.5">
                       <Heart className="h-3.5 w-3.5 text-emerald-700 shrink-0 mt-0.5" />
                       <span>
-                        <strong>Pet Policy ({care.pet.petName}):</strong>{' '}
-                        {extra.petNote}
+                        <strong>Pet Policy ({care.pet.petName}):</strong> {extra.petNote}
                       </span>
                     </div>
                   )}
@@ -536,9 +497,7 @@ export default function TravelHubTab({
                     {assignedCity ? (
                       <button
                         type="button"
-                        onClick={() =>
-                          actions.toggleCityPayMode(assignedCity.id)
-                        }
+                        onClick={() => actions.toggleCityPayMode(assignedCity.id)}
                         className={`px-3 py-1.5 rounded-xl text-xs font-extrabold border ${
                           assignedCity.payMode === 'points'
                             ? 'bg-[#16322B] text-white border-[#16322B]'
@@ -553,9 +512,7 @@ export default function TravelHubTab({
                       matchingCity && (
                         <button
                           type="button"
-                          onClick={() =>
-                            actions.assignHotelToCity(matchingCity.id, hotel.id)
-                          }
+                          onClick={() => actions.assignHotelToCity(matchingCity.id, hotel.id)}
                           className="px-3 py-1.5 rounded-xl bg-[#16322B] text-white text-xs font-extrabold"
                         >
                           Use for {matchingCity.name}
@@ -584,7 +541,7 @@ export default function TravelHubTab({
         </div>
       )}
 
-      {/* SUB-TAB 3: PRIVATE EXPERIENCES & GROUP TOURS */}
+      {/* SUB-TAB 3: PRIVATE EXPERIENCES & GROUP TOURS (Vote-Free) */}
       {hubSubTab === 'tours' && (
         <div className="space-y-4">
           <div className="rounded-2xl bg-white border border-[#E7E1D6] p-4 shadow-sm flex flex-wrap items-center justify-between gap-3">
@@ -593,9 +550,8 @@ export default function TravelHubTab({
                 Private Experiences, Charters & Curated Tours
               </h3>
               <p className="text-xs text-[#6B726E] mt-0.5">
-                Filter between luxury private driver-guides, after-hours castle
-                access, Hebridean boat charters, seaplanes, and small-group
-                Highland loops.
+                Filter between luxury private driver-guides, after-hours castle access, Hebridean
+                boat charters, seaplanes, and small-group Highland loops.
               </p>
             </div>
             <div className="flex items-center gap-1.5">
@@ -617,17 +573,15 @@ export default function TravelHubTab({
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-            {TOURS_CATALOG.filter(
-              (t) => tourFilter === 'All' || t.type === tourFilter
-            ).map((tour) => {
-              const inQueue = bookingQueue.some((q) => q.id === tour.id);
-              return (
-                <div
-                  key={tour.id}
-                  className="rounded-2xl bg-white border border-[#E7E1D6] p-4 shadow-sm flex flex-col justify-between gap-3"
-                >
-                  <div className="space-y-2">
-                    <div className="flex items-start justify-between gap-2">
+            {TOURS_CATALOG.filter((t) => tourFilter === 'All' || t.type === tourFilter).map(
+              (tour) => {
+                const inQueue = bookingQueue.some((q) => q.id === tour.id);
+                return (
+                  <div
+                    key={tour.id}
+                    className="rounded-2xl bg-white border border-[#E7E1D6] p-4 shadow-sm flex flex-col justify-between gap-3"
+                  >
+                    <div className="space-y-2">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span
                           className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase ${
@@ -642,67 +596,56 @@ export default function TravelHubTab({
                           {tour.city} · {tour.duration}
                         </span>
                       </div>
-                      <VoteBar
-                        itemId={tour.id}
-                        votes={state.votes}
-                        activeVoter={activeVoter}
-                        onVote={actions.castVote}
-                        compact
-                      />
+
+                      <h4 className="text-sm font-extrabold text-[#16322B]">{tour.title}</h4>
+                      <div className="text-[11px] font-semibold text-[#6B726E]">
+                        Provider: {tour.provider}
+                      </div>
+
+                      <ul className="text-xs text-[#6B726E] space-y-1 pt-1">
+                        {tour.highlights.map((h, i) => (
+                          <li key={i} className="flex items-start gap-1.5">
+                            <Check className="h-3.5 w-3.5 text-emerald-600 shrink-0 mt-0.5" />
+                            <span>{h}</span>
+                          </li>
+                        ))}
+                      </ul>
                     </div>
 
-                    <h4 className="text-sm font-extrabold text-[#16322B]">
-                      {tour.title}
-                    </h4>
-                    <div className="text-[11px] font-semibold text-[#6B726E]">
-                      Provider: {tour.provider}
+                    <div className="flex items-center justify-between pt-2 border-t border-[#E7E1D6]">
+                      <div>
+                        <span className="text-sm font-extrabold text-[#16322B]">
+                          {formatMoney(tour.costUSD, state.currency)}
+                        </span>
+                        <span className="text-[11px] text-[#6B726E]">
+                          {tour.type === 'Private Charter' ? ' total charter' : ' / person'}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          inQueue
+                            ? actions.removeFromQueue(tour.id)
+                            : actions.addToBookingQueue({
+                                id: tour.id,
+                                title: tour.title,
+                                provider: tour.provider,
+                                costUSD: tour.costUSD,
+                              })
+                        }
+                        className={`px-3 py-1.5 rounded-xl text-xs font-extrabold ${
+                          inQueue
+                            ? 'bg-emerald-100 text-emerald-900'
+                            : 'bg-[#16322B] hover:bg-[#1E443B] text-white'
+                        }`}
+                      >
+                        {inQueue ? 'In Booking Queue ✓' : '+ Add to Queue'}
+                      </button>
                     </div>
-
-                    <ul className="text-xs text-[#6B726E] space-y-1 pt-1">
-                      {tour.highlights.map((h, i) => (
-                        <li key={i} className="flex items-start gap-1.5">
-                          <Check className="h-3.5 w-3.5 text-emerald-600 shrink-0 mt-0.5" />
-                          <span>{h}</span>
-                        </li>
-                      ))}
-                    </ul>
                   </div>
-
-                  <div className="flex items-center justify-between pt-2 border-t border-[#E7E1D6]">
-                    <div>
-                      <span className="text-sm font-extrabold text-[#16322B]">
-                        {formatMoney(tour.costUSD, state.currency)}
-                      </span>
-                      <span className="text-[11px] text-[#6B726E]">
-                        {tour.type === 'Private Charter'
-                          ? ' total charter'
-                          : ' / person'}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        inQueue
-                          ? actions.removeFromQueue(tour.id)
-                          : actions.addToBookingQueue({
-                              id: tour.id,
-                              title: tour.title,
-                              provider: tour.provider,
-                              costUSD: tour.costUSD,
-                            })
-                      }
-                      className={`px-3 py-1.5 rounded-xl text-xs font-extrabold ${
-                        inQueue
-                          ? 'bg-emerald-100 text-emerald-900'
-                          : 'bg-[#16322B] hover:bg-[#1E443B] text-white'
-                      }`}
-                    >
-                      {inQueue ? 'In Booking Queue ✓' : '+ Add to Queue'}
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
+                );
+              }
+            )}
           </div>
         </div>
       )}
@@ -718,8 +661,7 @@ export default function TravelHubTab({
                   <span>Smart Bag Sorter & Packing List</span>
                 </h3>
                 <p className="text-xs text-[#6B726E]">
-                  Sort into Personal Item, Carry-On & Checked with live TSA/UK
-                  compliance checks ·{' '}
+                  Sort into Personal Item, Carry-On & Checked with live TSA/UK compliance checks ·{' '}
                   <strong>{activeAddOnCount} Care Add-On(s)</strong> active.
                 </p>
               </div>
@@ -773,12 +715,10 @@ export default function TravelHubTab({
                 <span>UK & TSA Carry-On Compliance Tips:</span>
               </div>
               <p className="text-sky-900">
-                Keep <strong>Passports, UK ETA & Prescription Meds</strong> in
-                your Personal Item; keep{' '}
-                <strong>Lithium/Drone LiPo Batteries & Power Banks</strong> in
-                Carry-On (never checked!); EDI Airport allows up to 2L liquids
-                in new 3D CT scanners, but keep return-flight toiletries ≤100ml
-                just in case.
+                Keep <strong>Passports, UK ETA & Prescription Meds</strong> in your Personal Item;
+                keep <strong>Lithium/Drone LiPo Batteries & Power Banks</strong> in Carry-On (never
+                checked!); EDI Airport allows up to 2L liquids in new 3D CT scanners, but keep
+                return-flight toiletries ≤100ml just in case.
               </p>
             </div>
 
@@ -799,9 +739,7 @@ export default function TravelHubTab({
                     </span>
                     <button
                       type="button"
-                      onClick={() =>
-                        actions.setPackingBag?.(it.id, it.warning.targetBag)
-                      }
+                      onClick={() => actions.setPackingBag?.(it.id, it.warning.targetBag)}
                       className="shrink-0 px-2.5 py-1 rounded-lg bg-rose-700 hover:bg-rose-800 text-white text-[10px] font-extrabold"
                     >
                       Move to {it.warning.targetBag}
@@ -812,9 +750,7 @@ export default function TravelHubTab({
             )}
 
             <div className="rounded-xl bg-[#FAF8F4] border border-[#E7E1D6] px-3 py-2 flex items-center justify-between gap-2 text-[11px] text-[#6B726E]">
-              <span>
-                Need Pet, EV, Drone, Dietary, Mobility, or Infant checklists?
-              </span>
+              <span>Need Pet, EV, Drone, Dietary, Mobility, or Infant checklists?</span>
               <button
                 type="button"
                 onClick={actions.goToCareAddOns}
@@ -869,16 +805,12 @@ export default function TravelHubTab({
                           <div>
                             <div
                               className={`text-xs font-bold ${
-                                checked
-                                  ? 'line-through text-[#6B726E]'
-                                  : 'text-[#16322B]'
+                                checked ? 'line-through text-[#6B726E]' : 'text-[#16322B]'
                               }`}
                             >
                               {item.label}
                             </div>
-                            <div className="text-[10px] text-[#6B726E]">
-                              {item.reason}
-                            </div>
+                            <div className="text-[10px] text-[#6B726E]">{item.reason}</div>
                           </div>
                         </label>
 
@@ -903,9 +835,7 @@ export default function TravelHubTab({
                           {cat === 'Custom Items' && (
                             <button
                               type="button"
-                              onClick={() =>
-                                actions.removeCustomPackingItem(item.id)
-                              }
+                              onClick={() => actions.removeCustomPackingItem(item.id)}
                               className="text-rose-600 p-1"
                               title="Delete custom item"
                             >
@@ -928,10 +858,8 @@ export default function TravelHubTab({
                 <span>Pre-Trip Booking Countdown</span>
               </h3>
               <p className="text-xs text-[#6B726E] mt-0.5">
-                Calculated backwards from your{' '}
-                <strong>{formatDateShort(state.startDate)}</strong> departure so
-                you never miss UK ETA, 60-day dining releases, or Add-On
-                deadlines.
+                Calculated backwards from your <strong>{formatDateShort(state.startDate)}</strong>{' '}
+                departure so you never miss UK ETA, 60-day dining releases, or Add-On deadlines.
               </p>
             </div>
 
@@ -958,8 +886,7 @@ export default function TravelHubTab({
                     <div className="flex-1">
                       <div className="flex flex-wrap items-center justify-between gap-1">
                         <span className="px-2 py-0.5 rounded-full bg-[#16322B] text-white text-[10px] font-extrabold">
-                          T-{cd.leadDays} Days · By{' '}
-                          {formatDateShort(cd.dueDate)}
+                          T-{cd.leadDays} Days · By {formatDateShort(cd.dueDate)}
                         </span>
                         <span className="text-[10px] font-bold text-[#6B726E] uppercase">
                           {cd.category}
@@ -967,9 +894,7 @@ export default function TravelHubTab({
                       </div>
                       <div
                         className={`text-xs font-extrabold mt-1 ${
-                          done
-                            ? 'line-through text-[#6B726E]'
-                            : 'text-[#16322B]'
+                          done ? 'line-through text-[#6B726E]' : 'text-[#16322B]'
                         }`}
                       >
                         {cd.title}
@@ -994,9 +919,8 @@ export default function TravelHubTab({
                   Airport Special Assistance Reminder ({care.mobility.label})
                 </div>
                 <p className="text-xs text-sky-900">
-                  Request free <strong>Special Assistance (WCHR / WCHS)</strong>{' '}
-                  through your airline at least{' '}
-                  <strong>48 hours before departure</strong> for gate-to-curb
+                  Request free <strong>Special Assistance (WCHR / WCHS)</strong> through your
+                  airline at least <strong>48 hours before departure</strong> for gate-to-curb
                   escort and priority border assistance.
                 </p>
               </div>
@@ -1009,8 +933,7 @@ export default function TravelHubTab({
                 Travel Day Protection & Zero-Signal Safety
               </h4>
               <p className="text-xs text-[#6B726E]">
-                Calculate UK261/EU261 cash delay claims or download your offline
-                Highlands SOS sheet.
+                Calculate UK261/EU261 cash delay claims or download your offline Highlands SOS sheet.
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
@@ -1057,12 +980,8 @@ export default function TravelHubTab({
                 </p>
               </div>
               <div className="rounded-xl bg-[#FAF8F4] border border-[#E7E1D6] p-3 text-xs space-y-1">
-                <div className="font-bold text-[#16322B]">
-                  Baggage & Customs Intel:
-                </div>
-                <p className="text-[#6B726E]">
-                  {arrivalHubInfo.baggageCarousels}
-                </p>
+                <div className="font-bold text-[#16322B]">Baggage & Customs Intel:</div>
+                <p className="text-[#6B726E]">{arrivalHubInfo.baggageCarousels}</p>
                 <p className="text-[#6B726E]">{arrivalHubInfo.customsNotes}</p>
               </div>
               <button
@@ -1094,10 +1013,8 @@ export default function TravelHubTab({
                 </h4>
                 <p className="text-xs text-[#6B726E] mt-0.5">
                   {state.departureHub.carrierRef} · Departs{' '}
-                  <strong>
-                    {formatTime12(state.departureHub.departureTime)}
-                  </strong>{' '}
-                  ({state.departureHub.checkInBufferMins}m buffer)
+                  <strong>{formatTime12(state.departureHub.departureTime)}</strong> (
+                  {state.departureHub.checkInBufferMins}m buffer)
                 </p>
               </div>
               <div className="space-y-1.5">
@@ -1113,9 +1030,7 @@ export default function TravelHubTab({
                     <div className="flex items-center justify-between font-extrabold text-[#16322B]">
                       <span>{l.name}</span>
                       {l.unlocked && (
-                        <span className="text-[10px] text-emerald-700">
-                          Unlocked ✓
-                        </span>
+                        <span className="text-[10px] text-emerald-700">Unlocked ✓</span>
                       )}
                     </div>
                     <div className="text-[11px] text-[#6B726E]">
