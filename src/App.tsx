@@ -1,0 +1,2030 @@
+// ============================================================================
+// Roamly v35.2 — Main Application Shell
+// Wires Night-Flight Dark Mode, Trip Health Diagnostics Pill & 1-Click Fix
+// Modal, Live ECB FX & Open-Meteo Weather Sync, 1-Click Shareable Trip Links,
+// Dynamic City Builder, Passport 6-Month Guard, Bag Sorter & 2-Column Co-Pilot
+// File: src/App.jsx
+// ============================================================================
+
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import {
+  Compass,
+  MapPin,
+  CalendarDays,
+  Link2,
+  CreditCard,
+  MessageSquare,
+  Users,
+  Wallet,
+  Search,
+  FastForward,
+  CheckCircle2,
+  Save,
+  Accessibility,
+  Baby,
+  Heart,
+  Utensils,
+  BatteryCharging,
+  Camera,
+  Sliders,
+  ShieldAlert,
+  Moon,
+  Sun,
+  Activity,
+  AlertTriangle,
+  ArrowRight,
+  RefreshCw,
+} from 'lucide-react';
+import {
+  STORAGE_KEY,
+  formatTime12,
+  toMins,
+  fromMins,
+  addDaysISO,
+  sortByStartMins,
+} from './utils/formatters';
+import {
+  createInitialState,
+  createDefaultCareAddOns,
+} from './data/defaultTrip';
+import { HOTELS_BY_ID, VENUES_BY_ID } from './data/catalog';
+import { HUBS_BY_ID, TRANSPORT_HUBS } from './data/hubs';
+import {
+  computeDominoRipple,
+  buildRainSafeDay,
+  buildJetLagDay1,
+} from './engines/scheduleEngine';
+import { optimizeStopsAroundRest } from './engines/daylightEnergy';
+import {
+  fetchLiveFxRates,
+  fetchLiveCityWeather,
+  buildShareableTripUrl,
+  readSharedTripFromHash,
+  computeTripHealthAlerts,
+} from './utils/liveApis';
+import { AppErrorBoundary, ModalShell } from './components/UiPrimitives';
+
+import TripTab from './tabs/TripTab';
+import ItineraryTab from './tabs/ItineraryTab';
+import TravelHubTab from './tabs/TravelHubTab';
+import BudgetTab from './tabs/BudgetTab';
+import ResearchTab from './tabs/ResearchTab';
+import GroupTab from './tabs/GroupTab';
+import WalletTab from './tabs/WalletTab';
+
+import {
+  AirportNavModal,
+  HubEditModal,
+  HotelSwapModal,
+  PartnerConnectModal,
+  CustomPartnerModal,
+  BackupModal,
+  CheckoutQueueModal,
+  QuickExpenseModal,
+} from './modals/AirportAndTripModals';
+import {
+  DiscoverStopModal,
+  SplitTrackModal,
+  TravelerQuizModal,
+  TravelerEditModal,
+} from './modals/ItineraryAndGroupModals';
+import { QuickSearchModal, ContextualFab } from './modals/QuickSearchAndFab';
+import {
+  EmergencyVaultModal,
+  ChefAllergyCardModal,
+  FlightDelayShieldModal,
+  TipFxModal,
+  SerendipityModal,
+  TripWrappedModal,
+} from './modals/UltimateCoPilotModals';
+
+const DARK_MODE_KEY = 'roamly_dark_mode';
+
+const MAIN_TABS = [
+  { id: 'trip', label: 'Trip', icon: MapPin },
+  { id: 'itinerary', label: 'Itinerary', icon: CalendarDays },
+  { id: 'hub', label: 'Travel Hub', icon: Link2 },
+  { id: 'budget', label: 'Budget', icon: CreditCard },
+  { id: 'research', label: 'Research Q+A', icon: MessageSquare },
+  { id: 'group', label: 'Group', icon: Users },
+  { id: 'wallet', label: 'Wallet', icon: Wallet },
+];
+
+const ADDON_LABELS = {
+  mobility: 'Accessibility & Senior Mobility',
+  infant: 'Infant & Toddler Care',
+  pet: 'Pet / Dog-Friendly Travel',
+  dietary: 'Dietary & Chef Allergy Card',
+  ev: 'EV Road-Trip & Range',
+  photo: 'Photography & Drone Rules',
+};
+
+/**
+ * Safely hydrates saved v33, v34, v35, or shared-link state into v35.2 shape
+ * so new fields (budgetCapUSD, packingBags, passportExpiry, ktn, etaStatus) exist.
+ */
+const hydrateSavedState = (parsed) => {
+  const base = createInitialState();
+  if (!parsed || !Array.isArray(parsed.days) || !Array.isArray(parsed.cities)) {
+    return base;
+  }
+  const defaults = createDefaultCareAddOns();
+  const savedCare = parsed.careAddOns || {};
+  const mergedCareAddOns = {
+    mobility: { ...defaults.mobility, ...(savedCare.mobility || {}) },
+    infant: { ...defaults.infant, ...(savedCare.infant || {}) },
+    pet: { ...defaults.pet, ...(savedCare.pet || {}) },
+    dietary: { ...defaults.dietary, ...(savedCare.dietary || {}) },
+    ev: { ...defaults.ev, ...(savedCare.ev || {}) },
+    photo: { ...defaults.photo, ...(savedCare.photo || {}) },
+  };
+
+  // Backfill Passport/KTN/Seat/ETA defaults onto existing Alex/Jordan profiles if absent
+  const baseTravelerById = Object.fromEntries(
+    base.travelers.map((t) => [t.id, t])
+  );
+  const mergedTravelers = (parsed.travelers || base.travelers).map((t) => {
+    const seed = baseTravelerById[t.id] || {};
+    return {
+      passportExpiry: seed.passportExpiry || '',
+      ktn: seed.ktn || '',
+      seatPref: seed.seatPref || 'Window',
+      etaStatus: seed.etaStatus || 'Not Applied',
+      ...t,
+    };
+  });
+
+  const { infantMode: _legacyInfant, ...cleanParsed } = parsed;
+  return {
+    ...base,
+    ...cleanParsed,
+    budgetCapUSD: Number(parsed.budgetCapUSD) || base.budgetCapUSD,
+    travelers: mergedTravelers,
+    careAddOns: mergedCareAddOns,
+    insuranceInfo: { ...base.insuranceInfo, ...(parsed.insuranceInfo || {}) },
+    stopStatuses: { ...base.stopStatuses, ...(parsed.stopStatuses || {}) },
+    memories: { ...base.memories, ...(parsed.memories || {}) },
+    packingBags: { ...(parsed.packingBags || {}) },
+    delayLogs: Array.isArray(parsed.delayLogs)
+      ? parsed.delayLogs
+      : base.delayLogs,
+  };
+};
+
+function RoamlyMain() {
+  const [loadedFromShare, setLoadedFromShare] = useState(false);
+
+  const [state, setState] = useState(() => {
+    // 1. Check for a 1-Click Shareable Trip Link in the URL hash first!
+    const shared = readSharedTripFromHash();
+    if (shared) {
+      setTimeout(() => setLoadedFromShare(true), 0);
+      return hydrateSavedState(shared);
+    }
+    // 2. Otherwise restore from localStorage
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (saved) return hydrateSavedState(JSON.parse(saved));
+    } catch (_err) {
+      // ignore corrupted storage
+    }
+    return createInitialState();
+  });
+
+  // Night-Flight Dark Mode
+  const [darkMode, setDarkMode] = useState(() => {
+    try {
+      return localStorage.getItem(DARK_MODE_KEY) === 'true';
+    } catch (_err) {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    try {
+      document.documentElement.classList.toggle('rp-dark', darkMode);
+      localStorage.setItem(DARK_MODE_KEY, String(darkMode));
+    } catch (_err) {
+      // ignore storage/DOM errors
+    }
+  }, [darkMode]);
+
+  const [lastSavedAt, setLastSavedAt] = useState('just now');
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      setLastSavedAt(
+        new Date().toLocaleTimeString([], {
+          hour: 'numeric',
+          minute: '2-digit',
+        })
+      );
+    } catch (_err) {
+      // ignore quota errors
+    }
+  }, [state]);
+
+  // Live Open APIs Sync State (Frankfurter ECB FX + Open-Meteo Weather)
+  const [liveSync, setLiveSync] = useState({
+    syncing: false,
+    fxLive: false,
+    fxDate: 'Built-in baseline',
+    weatherLive: false,
+    syncedAt: null,
+    fxTick: 0,
+  });
+
+  const care = state.careAddOns || {};
+  const activeAddOnsCount = Object.values(care).filter(
+    (c) => c?.enabled
+  ).length;
+
+  // Navigation & Live Controls
+  const [activeTab, setActiveTab] = useState('itinerary');
+  const [hubSubTab, setHubSubTab] = useState('accounts');
+  const [selectedDayId, setSelectedDayId] = useState('d2');
+  const [activeVoter, setActiveVoter] = useState('t_alex');
+  const [liveMode, setLiveMode] = useState(false);
+  const [toast, setToast] = useState(null);
+  const [bookingQueue, setBookingQueue] = useState([]);
+
+  // Highlight & Undo Buffers
+  const [highlightedStopId, setHighlightedStopId] = useState(null);
+  const [highlightedWalletId, setHighlightedWalletId] = useState(null);
+  const [rainUndo, setRainUndo] = useState(null);
+  const [jetLagUndo, setJetLagUndo] = useState(null);
+  const [dominoUndo, setDominoUndo] = useState(null);
+  const [dominoAlert, setDominoAlert] = useState(null);
+
+  // Core Modals
+  const [airportNavOpen, setAirportNavOpen] = useState(false);
+  const [hubEditModal, setHubEditModal] = useState(null);
+  const [hotelSwapCityId, setHotelSwapCityId] = useState(null);
+  const [partnerModal, setPartnerModal] = useState(null);
+  const [customPartnerOpen, setCustomPartnerOpen] = useState(false);
+  const [backupOpen, setBackupOpen] = useState(false);
+  const [checkoutOpen, setCheckoutOpen] = useState(false);
+  const [addStopOpen, setAddStopOpen] = useState(false);
+  const [splitModal, setSplitModal] = useState(null);
+  const [quizModal, setQuizModal] = useState(null);
+  const [travelerEditModal, setTravelerEditModal] = useState(null);
+  const [quickSearchOpen, setQuickSearchOpen] = useState(false);
+  const [quickExpenseOpen, setQuickExpenseOpen] = useState(false);
+  const [fabOpen, setFabOpen] = useState(false);
+
+  // v35 + v35.2 Co-Pilot & Diagnostics Modals
+  const [emergencyVaultOpen, setEmergencyVaultOpen] = useState(false);
+  const [chefCardOpen, setChefCardOpen] = useState(false);
+  const [flightDelayOpen, setFlightDelayOpen] = useState(false);
+  const [tipFxOpen, setTipFxOpen] = useState(false);
+  const [serendipityDayId, setSerendipityDayId] = useState(null);
+  const [tripWrappedOpen, setTripWrappedOpen] = useState(false);
+  const [healthModalOpen, setHealthModalOpen] = useState(false);
+
+  const showToast = useCallback((msg) => {
+    setToast(msg);
+    setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 3400);
+  }, []);
+
+  // Announce if loaded from a shared URL link
+  useEffect(() => {
+    if (loadedFromShare) {
+      showToast('Loaded shared trip from link! Your edits auto-save locally.');
+      try {
+        window.history.replaceState(null, '', window.location.pathname);
+      } catch (_err) {
+        // ignore sandboxed history restrictions
+      }
+      setLoadedFromShare(false);
+    }
+  }, [loadedFromShare, showToast]);
+
+  // Live Trip Health Diagnostics Alerts
+  const healthAlerts = useMemo(() => computeTripHealthAlerts(state), [state]);
+
+  // Sync Live ECB FX Rates & Open-Meteo Weather (Free, Zero API Keys)
+  const syncLiveData = useCallback(
+    async (silent = false) => {
+      setLiveSync((prev) => ({ ...prev, syncing: true }));
+      const cityNames = (state.days || []).map((d) => d.city);
+      const [fxRes, weatherRes] = await Promise.all([
+        fetchLiveFxRates(),
+        fetchLiveCityWeather(cityNames),
+      ]);
+
+      if (weatherRes.live) {
+        setState((prev) => ({
+          ...prev,
+          days: prev.days.map((d, idx) => {
+            const forecastList = weatherRes.byCity[d.city];
+            const picked = forecastList?.[idx % (forecastList?.length || 1)];
+            if (!picked) return d;
+            return {
+              ...d,
+              weather: {
+                condition: picked.condition,
+                tempF: picked.tempF,
+                rainChance: picked.rainChance,
+              },
+            };
+          }),
+        }));
+      }
+
+      setLiveSync({
+        syncing: false,
+        fxLive: fxRes.live,
+        fxDate: fxRes.date,
+        weatherLive: weatherRes.live,
+        syncedAt: weatherRes.syncedAt,
+        fxTick: Date.now(),
+      });
+
+      if (!silent) {
+        if (fxRes.live || weatherRes.live) {
+          showToast(
+            `Synced live ${[
+              fxRes.live ? 'ECB FX rates' : null,
+              weatherRes.live ? 'Open-Meteo weather' : null,
+            ]
+              .filter(Boolean)
+              .join(' & ')}!`
+          );
+        } else {
+          showToast(
+            'Offline mode — using built-in Scotland seasonal weather & baseline FX.'
+          );
+        }
+      }
+    },
+    [state.days, showToast]
+  );
+
+  // One-time silent live FX sync on startup so exchange rates are always fresh
+  useEffect(() => {
+    fetchLiveFxRates().then((fxRes) => {
+      if (fxRes.live) {
+        setLiveSync((prev) => ({
+          ...prev,
+          fxLive: true,
+          fxDate: fxRes.date,
+          fxTick: Date.now(),
+        }));
+      }
+    });
+  }, []);
+
+  // Global Cmd/Ctrl + K Shortcut
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setQuickSearchOpen((o) => !o);
+        setFabOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  const updateDayStops = (dayId, updater) => {
+    setState((prev) => ({
+      ...prev,
+      days: prev.days.map((d) =>
+        d.id === dayId
+          ? { ...d, stops: sortByStartMins(updater(d.stops, d)) }
+          : d
+      ),
+    }));
+  };
+
+  // Copy 1-Click Shareable Trip Link
+  const handleCopyShareLink = () => {
+    try {
+      const url = buildShareableTripUrl(state);
+      navigator.clipboard?.writeText(url);
+      showToast('Copied 1-Click Shareable Trip Link to clipboard!');
+    } catch (_err) {
+      showToast('Could not copy link — try JSON Backup instead.');
+    }
+  };
+
+  // Unified Actions Object passed to all Tabs
+  const actions = {
+    rainUndo,
+    jetLagUndo,
+    dominoUndo,
+    dominoAlert,
+
+    // Modals & Tool Launchers
+    openAirportNav: () => setAirportNavOpen(true),
+    openHubEdit: (kind) =>
+      setHubEditModal({
+        kind,
+        draft: kind === 'arrival' ? state.arrivalHub : state.departureHub,
+      }),
+    openHotelSwap: (cityId) => setHotelSwapCityId(cityId),
+    openPartnerModal: (partner) => setPartnerModal(partner),
+    openCustomPartnerModal: () => setCustomPartnerOpen(true),
+    openBackupModal: () => setBackupOpen(true),
+    openCheckoutModal: () => setCheckoutOpen(true),
+    openAddStopModal: () => setAddStopOpen(true),
+    openSplitModal: (dayId, stop) => setSplitModal({ dayId, stop }),
+    openQuizModal: (traveler) => setQuizModal({ traveler }),
+    openTravelerEditModal: (traveler) => setTravelerEditModal({ traveler }),
+    openQuickExpense: () => setQuickExpenseOpen(true),
+    openEmergencyVault: () => setEmergencyVaultOpen(true),
+    openChefAllergyCard: () => setChefCardOpen(true),
+    openFlightDelayShield: () => setFlightDelayOpen(true),
+    openTipFxCalc: () => setTipFxOpen(true),
+    openSerendipityModal: (dayId) =>
+      setSerendipityDayId(dayId || selectedDayId),
+    openTripWrapped: () => setTripWrappedOpen(true),
+    copyShareLink: handleCopyShareLink,
+    syncLiveData: () => syncLiveData(false),
+    selectDayAndGoItinerary: (dayId) => {
+      setSelectedDayId(dayId);
+      setActiveTab('itinerary');
+    },
+    goToCareAddOns: () => {
+      setActiveTab('group');
+      showToast(
+        'Toggle any of the 6 Optional Plug-In Add-Ons in the Care Dock'
+      );
+    },
+
+    // v35.2 Target Budget Cap
+    updateBudgetCap: (capUSD) => {
+      setState((prev) => ({ ...prev, budgetCapUSD: Number(capUSD) || 5500 }));
+      showToast(
+        `Updated Target Budget Cap to $${Number(capUSD).toLocaleString()}`
+      );
+    },
+
+    // v35.2 Traveler Passport / KTN / Seat / UK ETA Updater
+    updateTravelerDocs: (travelerId, patch) => {
+      setState((prev) => ({
+        ...prev,
+        travelers: prev.travelers.map((t) =>
+          t.id === travelerId ? { ...t, ...patch } : t
+        ),
+      }));
+    },
+
+    // v35.2 Smart Packing Bag Sorter (Personal Item / Carry-On / Checked)
+    setPackingBag: (itemId, bagName) => {
+      setState((prev) => ({
+        ...prev,
+        packingBags: { ...(prev.packingBags || {}), [itemId]: bagName },
+      }));
+      showToast(`Assigned item to ${bagName}`);
+    },
+
+    // v35.2 Dynamic City Builder (+ Add City, Reorder ↑/↓, Remove City)
+    addDestinationCity: ({
+      name,
+      nights = 1,
+      hotelId = 'h_kimpton',
+      starterStop,
+    }) => {
+      const cityId = `c_custom_${Date.now()}`;
+      setState((prev) => {
+        const finaleIdx = prev.cities.findIndex((c) => c.nights === 0);
+        const newCity = { id: cityId, name, nights, hotelId, payMode: 'cash' };
+        const nextCities = [...prev.cities];
+        if (finaleIdx >= 0) nextCities.splice(finaleIdx, 0, newCity);
+        else nextCities.push(newCity);
+
+        const createdDays = Array.from({ length: Math.max(1, nights) }).map(
+          (_, i) => ({
+            id: `d_${cityId}_${i}_${Date.now()}`,
+            dayNum: 1,
+            date: prev.startDate,
+            cityId,
+            city: name,
+            weather: { condition: 'partly', tempF: 60, rainChance: 30 },
+            stops:
+              i === 0 && starterStop
+                ? [{ id: `s_start_${Date.now()}`, ...starterStop }]
+                : [
+                    {
+                      id: `s_open_${i}_${Date.now()}`,
+                      title: `Flexible Exploration Day in ${name}`,
+                      startTime: '10:30',
+                      durationMins: 90,
+                      costUSD: 0,
+                      note: `Tap "Add & Discover" or "45 Free Mins" to customize your day in ${name}.`,
+                    },
+                  ],
+          })
+        );
+
+        const nextDays = [...prev.days];
+        if (finaleIdx >= 0) {
+          const finaleCityId = prev.cities[finaleIdx].id;
+          const finaleDayPos = nextDays.findIndex(
+            (d) => d.cityId === finaleCityId
+          );
+          if (finaleDayPos >= 0)
+            nextDays.splice(finaleDayPos, 0, ...createdDays);
+          else nextDays.push(...createdDays);
+        } else {
+          nextDays.push(...createdDays);
+        }
+
+        const redatedDays = nextDays.map((d, idx) => ({
+          ...d,
+          dayNum: idx + 1,
+          date: addDaysISO(prev.startDate, idx),
+        }));
+
+        return { ...prev, cities: nextCities, days: redatedDays };
+      });
+      showToast(`Added ${name} (${nights} nt) to your route & live map!`);
+    },
+
+    reorderCity: (cityId, dir) => {
+      setState((prev) => {
+        const idx = prev.cities.findIndex((c) => c.id === cityId);
+        const targetIdx = dir === 'up' ? idx - 1 : idx + 1;
+        if (idx < 0 || targetIdx < 0 || targetIdx >= prev.cities.length)
+          return prev;
+        if (
+          prev.cities[idx].nights === 0 ||
+          prev.cities[targetIdx].nights === 0
+        )
+          return prev;
+
+        const nextCities = [...prev.cities];
+        const tmp = nextCities[idx];
+        nextCities[idx] = nextCities[targetIdx];
+        nextCities[targetIdx] = tmp;
+
+        // Reorder day blocks to match the new city order
+        const orderedDays = [];
+        nextCities.forEach((c) => {
+          prev.days.forEach((d) => {
+            if (d.cityId === c.id) orderedDays.push(d);
+          });
+        });
+        // Append any unmapped days safely
+        prev.days.forEach((d) => {
+          if (!orderedDays.some((od) => od.id === d.id)) orderedDays.push(d);
+        });
+
+        const redated = orderedDays.map((d, i) => ({
+          ...d,
+          dayNum: i + 1,
+          date: addDaysISO(prev.startDate, i),
+        }));
+
+        return { ...prev, cities: nextCities, days: redated };
+      });
+      showToast('Reordered route cities & updated day dates');
+    },
+
+    removeCity: (cityId) => {
+      setState((prev) => {
+        const overnight = prev.cities.filter((c) => c.nights > 0);
+        if (overnight.length <= 1) return prev;
+        const targetCity = prev.cities.find((c) => c.id === cityId);
+        if (!targetCity || targetCity.nights === 0) return prev;
+
+        const nextCities = prev.cities.filter((c) => c.id !== cityId);
+        const nextDays = prev.days
+          .filter((d) => d.cityId !== cityId)
+          .map((d, idx) => ({
+            ...d,
+            dayNum: idx + 1,
+            date: addDaysISO(prev.startDate, idx),
+          }));
+
+        if (
+          nextDays.length > 0 &&
+          !nextDays.some((d) => d.id === selectedDayId)
+        ) {
+          setSelectedDayId(nextDays[0].id);
+        }
+
+        return { ...prev, cities: nextCities, days: nextDays };
+      });
+      showToast('Removed destination city & recalibrated dates');
+    },
+
+    // Editable Trip Title, Start Date & City Nights Builder
+    updateTripMeta: (patch) => {
+      setState((prev) => {
+        const nextStart = patch.startDate || prev.startDate;
+        const nextDays = patch.startDate
+          ? prev.days.map((d, idx) => ({
+              ...d,
+              dayNum: idx + 1,
+              date: addDaysISO(nextStart, idx),
+            }))
+          : prev.days;
+        return { ...prev, ...patch, days: nextDays };
+      });
+      if (patch.startDate) {
+        showToast('Shifted all trip dates & recalculated Pre-Trip Countdowns!');
+      }
+    },
+
+    adjustCityNights: (cityId, delta) => {
+      setState((prev) => {
+        const cityObj = prev.cities.find((c) => c.id === cityId);
+        if (!cityObj) return prev;
+        const nextNights = Math.max(1, (cityObj.nights || 1) + delta);
+        if (nextNights === cityObj.nights) return prev;
+
+        const nextCities = prev.cities.map((c) =>
+          c.id === cityId ? { ...c, nights: nextNights } : c
+        );
+
+        let nextDays = [...prev.days];
+        if (delta > 0) {
+          let lastIdx = -1;
+          nextDays.forEach((d, idx) => {
+            if (d.cityId === cityId) lastIdx = idx;
+          });
+          const newDay = {
+            id: `d_extra_${Date.now()}`,
+            dayNum: 1,
+            date: prev.startDate,
+            cityId,
+            city: cityObj.city || cityObj.name,
+            weather: { condition: 'partly', tempF: 61, rainChance: 25 },
+            stops: [
+              {
+                id: `s_flex_${Date.now()}`,
+                title: `Open Exploration Day in ${
+                  cityObj.city || cityObj.name
+                }`,
+                startTime: '10:30',
+                durationMins: 90,
+                costUSD: 0,
+                note: 'Added via Trip Builder — tap "Add & Discover" or "45 Free Mins" to fill!',
+              },
+            ],
+          };
+          const insertAt = lastIdx >= 0 ? lastIdx + 1 : nextDays.length - 1;
+          nextDays.splice(insertAt, 0, newDay);
+        } else {
+          const cityDayIndices = [];
+          nextDays.forEach((d, idx) => {
+            if (d.cityId === cityId) cityDayIndices.push(idx);
+          });
+          if (cityDayIndices.length > 1) {
+            nextDays.splice(cityDayIndices[cityDayIndices.length - 1], 1);
+          }
+        }
+
+        nextDays = nextDays.map((d, idx) => ({
+          ...d,
+          dayNum: idx + 1,
+          date: addDaysISO(prev.startDate, idx),
+        }));
+
+        return { ...prev, cities: nextCities, days: nextDays };
+      });
+      showToast(
+        delta > 0
+          ? 'Added 1 extra night & day to itinerary'
+          : 'Removed 1 night from city'
+      );
+    },
+
+    // All 6 Optional Plug-In Care Add-Ons Updater
+    updateCareAddOn: (addonKey, patch) => {
+      setState((prev) => {
+        const cur = prev.careAddOns?.[addonKey] || {};
+        return {
+          ...prev,
+          careAddOns: {
+            ...prev.careAddOns,
+            [addonKey]: { ...cur, ...patch },
+          },
+        };
+      });
+      if (typeof patch.enabled === 'boolean') {
+        const label = ADDON_LABELS[addonKey] || 'Travel Care Add-On';
+        showToast(patch.enabled ? `Enabled ${label}` : `Turned off ${label}`);
+      }
+    },
+
+    // Booking Status Pill Cycling & Memory Journal
+    cycleStopStatus: (stopId) => {
+      const order = ['booked', 'needs_res', 'flexible'];
+      setState((prev) => {
+        const cur = prev.stopStatuses?.[stopId] || 'flexible';
+        const next = order[(order.indexOf(cur) + 1) % order.length];
+        return {
+          ...prev,
+          stopStatuses: { ...(prev.stopStatuses || {}), [stopId]: next },
+        };
+      });
+    },
+    saveStopMemory: (stopId, rating, note) => {
+      setState((prev) => ({
+        ...prev,
+        memories: {
+          ...(prev.memories || {}),
+          [stopId]: { rating, note },
+        },
+      }));
+    },
+
+    // Magic Paste Confirmation Importer
+    importMagicBooking: (parsed, targetDayId) => {
+      const newWalletPass = {
+        id: `w_magic_${Date.now()}`,
+        title: parsed.title,
+        provider: parsed.provider,
+        code: parsed.code,
+        status: 'Confirmed',
+        costUSD: Number(parsed.costUSD) || 0,
+      };
+      setState((prev) => {
+        const nextWallet = [newWalletPass, ...(prev.wallet || [])];
+        if (!targetDayId) return { ...prev, wallet: nextWallet };
+        const newStopId = `s_magic_${Date.now()}`;
+        return {
+          ...prev,
+          wallet: nextWallet,
+          stopStatuses: { ...(prev.stopStatuses || {}), [newStopId]: 'booked' },
+          days: prev.days.map((d) =>
+            d.id === targetDayId
+              ? {
+                  ...d,
+                  stops: sortByStartMins([
+                    ...d.stops,
+                    {
+                      id: newStopId,
+                      title: parsed.title,
+                      startTime: parsed.startTime || '18:30',
+                      durationMins: 90,
+                      costUSD: Math.round(
+                        (Number(parsed.costUSD) || 0) /
+                          Math.max(1, prev.travelers.length)
+                      ),
+                      note: `Imported via Magic Paste (${parsed.provider} · Conf: ${parsed.code})`,
+                    },
+                  ]),
+                }
+              : d
+          ),
+        };
+      });
+      showToast(
+        targetDayId
+          ? `Imported ${parsed.code} to Wallet & added to Itinerary!`
+          : `Imported ${parsed.code} to Bookings Wallet!`
+      );
+    },
+
+    // Voting
+    castVote: (itemId, dir) => {
+      setState((prev) => {
+        const cur = prev.votes?.[itemId] || {};
+        const nextVal = cur[activeVoter] === dir ? undefined : dir;
+        const nextMap = { ...cur };
+        if (nextVal) nextMap[activeVoter] = nextVal;
+        else delete nextMap[activeVoter];
+        return { ...prev, votes: { ...prev.votes, [itemId]: nextMap } };
+      });
+    },
+
+    // Cities & Hotels
+    toggleCityPayMode: (cityId) => {
+      setState((prev) => ({
+        ...prev,
+        cities: prev.cities.map((c) =>
+          c.id === cityId
+            ? { ...c, payMode: c.payMode === 'points' ? 'cash' : 'points' }
+            : c
+        ),
+      }));
+      showToast('Updated Cash vs. Points redemption mode');
+    },
+    assignHotelToCity: (cityId, hotelId) => {
+      setState((prev) => ({
+        ...prev,
+        cities: prev.cities.map((c) =>
+          c.id === cityId ? { ...c, hotelId } : c
+        ),
+      }));
+      showToast(
+        `Updated hotel to ${HOTELS_BY_ID[hotelId]?.name || 'selected hotel'}`
+      );
+    },
+
+    // Itinerary Stop Editing & Reordering
+    fixStopTime: (dayId, stopId, newTime) => {
+      updateDayStops(dayId, (stops) =>
+        stops.map((s) => (s.id === stopId ? { ...s, startTime: newTime } : s))
+      );
+      showToast(`Rescheduled stop to ${formatTime12(newTime)}`);
+    },
+    deleteStop: (dayId, stopId) => {
+      updateDayStops(dayId, (stops) => stops.filter((s) => s.id !== stopId));
+      showToast('Removed stop from itinerary');
+    },
+    swapStopVenue: (dayId, stopId, newVenueId) => {
+      const v = VENUES_BY_ID[newVenueId];
+      if (!v) return;
+      updateDayStops(dayId, (stops) =>
+        stops.map((s) =>
+          s.id === stopId
+            ? {
+                ...s,
+                venueId: v.id,
+                durationMins: v.durationMins,
+                rainSwappedFrom: undefined,
+              }
+            : s
+        )
+      );
+      showToast(`Swapped to ${v.name}`);
+    },
+    moveStopWithinDay: (dayId, stopId, dir) => {
+      setState((prev) => ({
+        ...prev,
+        days: prev.days.map((d) => {
+          if (d.id !== dayId) return d;
+          const sorted = sortByStartMins(d.stops);
+          const idx = sorted.findIndex((s) => s.id === stopId);
+          const targetIdx = dir === 'up' ? idx - 1 : idx + 1;
+          if (idx < 0 || targetIdx < 0 || targetIdx >= sorted.length) return d;
+          if (sorted[targetIdx].anchor) return d;
+          const timeA = sorted[idx].startTime;
+          const timeB = sorted[targetIdx].startTime;
+          sorted[idx] = { ...sorted[idx], startTime: timeB };
+          sorted[targetIdx] = { ...sorted[targetIdx], startTime: timeA };
+          return { ...d, stops: sortByStartMins(sorted) };
+        }),
+      }));
+    },
+    reorderStopsByDrag: (dayId, draggedStopId, targetStopId) => {
+      setState((prev) => ({
+        ...prev,
+        days: prev.days.map((d) => {
+          if (d.id !== dayId) return d;
+          const sorted = sortByStartMins(d.stops);
+          const a = sorted.find((s) => s.id === draggedStopId);
+          const b = sorted.find((s) => s.id === targetStopId);
+          if (!a || !b || a.anchor || b.anchor) return d;
+          const timeA = a.startTime;
+          const timeB = b.startTime;
+          return {
+            ...d,
+            stops: sortByStartMins(
+              sorted.map((s) =>
+                s.id === draggedStopId
+                  ? { ...s, startTime: timeB }
+                  : s.id === targetStopId
+                  ? { ...s, startTime: timeA }
+                  : s
+              )
+            ),
+          };
+        }),
+      }));
+      showToast('Reordered itinerary stops');
+    },
+    moveStopToDay: (fromDayId, stopId, toDayId) => {
+      if (fromDayId === toDayId) return;
+      const fromDay = state.days.find((d) => d.id === fromDayId);
+      const toDay = state.days.find((d) => d.id === toDayId);
+      const moving = fromDay?.stops.find((s) => s.id === stopId);
+      if (!moving || moving.anchor || !toDay) return;
+
+      setState((prev) => ({
+        ...prev,
+        days: prev.days.map((d) => {
+          if (d.id === fromDayId) {
+            return { ...d, stops: d.stops.filter((s) => s.id !== stopId) };
+          }
+          if (d.id === toDayId) {
+            return { ...d, stops: sortByStartMins([...d.stops, moving]) };
+          }
+          return d;
+        }),
+      }));
+      setSelectedDayId(toDayId);
+      showToast(`Moved stop to Day ${toDay.dayNum} (${toDay.city})`);
+    },
+    toggleSkipStop: (dayId, stopId) => {
+      updateDayStops(dayId, (stops) =>
+        stops.map((s) => (s.id === stopId ? { ...s, skipped: !s.skipped } : s))
+      );
+    },
+    shiftStopToGoldenHour: (dayId, stopId, targetTime) => {
+      updateDayStops(dayId, (stops) =>
+        stops.map((s) =>
+          s.id === stopId ? { ...s, startTime: targetTime } : s
+        )
+      );
+      showToast(
+        `Timed outdoor stop for Golden Hour (${formatTime12(targetTime)})`
+      );
+    },
+
+    // Pit-Stop Radar
+    addPitStopToDay: (dayId, pitStop) => {
+      const targetDay = state.days.find((d) => d.id === dayId);
+      if (!targetDay) return;
+      const newStop = {
+        id: `ps_${pitStop.id}_${Date.now()}`,
+        title: `Pit-Stop: ${pitStop.name}`,
+        startTime: pitStop.defaultTime || '11:00',
+        durationMins: pitStop.durationMins || 25,
+        costUSD: 0,
+        note: `${pitStop.type} · +${
+          pitStop.detourMins
+        }m detour · ${pitStop.tags.join(' · ')}`,
+      };
+      updateDayStops(dayId, (stops) => [...stops, newStop]);
+      showToast(`Added ${pitStop.name} to Day ${targetDay.dayNum}`);
+    },
+
+    // Weather Plan B & Jet-Lag Gentle Day 1
+    applyRainSafePlan: (dayId) => {
+      const day = state.days.find((d) => d.id === dayId);
+      if (!day) return;
+      const { nextStops, swappedCount } = buildRainSafeDay(day);
+      if (swappedCount === 0) {
+        showToast('All activities on this day are already rain-safe!');
+        return;
+      }
+      setRainUndo({ dayId, prevStops: day.stops });
+      updateDayStops(dayId, () => nextStops);
+      showToast(
+        `Rain-Safe Plan B applied (${swappedCount} outdoor stop swapped indoors)`
+      );
+    },
+    undoRainSafePlan: () => {
+      if (!rainUndo) return;
+      updateDayStops(rainUndo.dayId, () => rainUndo.prevStops);
+      setRainUndo(null);
+      showToast('Restored original weather schedule');
+    },
+    applyJetLagDay1: () => {
+      const day1 = state.days.find((d) => d.id === 'd1');
+      if (!day1) return;
+      const cityObj = state.cities.find((c) => c.id === day1.cityId);
+      const hotel = HOTELS_BY_ID[cityObj?.hotelId];
+      setJetLagUndo(day1.stops);
+      const gentleStops = buildJetLagDay1(
+        day1,
+        state.arrivalHub,
+        hotel,
+        state.careAddOns
+      );
+      updateDayStops('d1', () => gentleStops);
+      setSelectedDayId('d1');
+      setActiveTab('itinerary');
+      showToast('Applied Day-1 Jet-Lag Gentle Plan around hotel check-in');
+    },
+    undoJetLagDay1: () => {
+      if (!jetLagUndo) return;
+      updateDayStops('d1', () => jetLagUndo);
+      setJetLagUndo(null);
+      showToast('Restored previous Day 1 schedule');
+    },
+
+    // Energy & Adaptive Rest/Nap Optimizer
+    pinAndOptimizeRest: (dayId) => {
+      const day = state.days.find((d) => d.id === dayId);
+      if (!day) return;
+      const { nextStops, adjustedCount } = optimizeStopsAroundRest(
+        day,
+        state.careAddOns
+      );
+      updateDayStops(dayId, () => nextStops);
+      showToast(
+        adjustedCount > 0
+          ? `Pinned Rest/Nap lock & shifted ${adjustedCount} overlapping stop(s)`
+          : 'Pinned protected Rest/Nap window to timeline'
+      );
+    },
+    removeRestWindow: (dayId) => {
+      updateDayStops(dayId, (stops) =>
+        stops.filter((s) => s.anchor !== 'nap' && s.anchor !== 'rest')
+      );
+      showToast('Removed pinned rest lock');
+    },
+
+    // Live Domino Rescheduler
+    applyDominoShift: (dayId, fromIdx, deltaMins) => {
+      const day = state.days.find((d) => d.id === dayId);
+      if (!day) return;
+      setDominoUndo({ dayId, prevStops: day.stops });
+      const { nextStops, risks, shiftedCount } = computeDominoRipple(
+        day,
+        fromIdx,
+        deltaMins
+      );
+      updateDayStops(dayId, () => nextStops);
+      if (risks.length > 0) {
+        setDominoAlert({ dayId, risks });
+        showToast(
+          `Shifted ${shiftedCount} stops +${deltaMins}m — ${risks.length} risk flagged!`
+        );
+      } else {
+        setDominoAlert(null);
+        showToast(
+          `Rippled ${shiftedCount} downstream stop(s) by +${deltaMins}m`
+        );
+      }
+    },
+    undoDomino: () => {
+      if (!dominoUndo) return;
+      updateDayStops(dominoUndo.dayId, () => dominoUndo.prevStops);
+      setDominoUndo(null);
+      setDominoAlert(null);
+      showToast('Undid Domino time shift');
+    },
+    clearDominoAlert: () => setDominoAlert(null),
+    resolveDominoRisk: (dayId, risk) => {
+      const day = state.days.find((d) => d.id === dayId);
+      if (!day) return;
+      if (risk.action === 'trim_for_departure') {
+        const dep = day.stops.find((s) => s.anchor === 'departure');
+        const depStart = dep ? toMins(dep.startTime) : 15 * 60;
+        updateDayStops(dayId, (stops) =>
+          stops.map((s) =>
+            s.id === risk.stopId
+              ? {
+                  ...s,
+                  durationMins: Math.max(
+                    30,
+                    depStart - 20 - toMins(s.startTime)
+                  ),
+                }
+              : s
+          )
+        );
+      } else if (risk.action === 'push_after_nap') {
+        const restBlock = day.stops.find(
+          (s) => s.anchor === 'nap' || s.anchor === 'rest'
+        );
+        const afterRest = restBlock
+          ? toMins(restBlock.startTime) + (restBlock.durationMins || 60) + 15
+          : 15 * 60;
+        updateDayStops(dayId, (stops) =>
+          stops.map((s) =>
+            s.id === risk.stopId ? { ...s, startTime: fromMins(afterRest) } : s
+          )
+        );
+      } else {
+        updateDayStops(dayId, (stops) =>
+          stops.map((s) =>
+            s.id === risk.stopId
+              ? {
+                  ...s,
+                  durationMins: Math.max(45, (s.durationMins || 75) - 30),
+                }
+              : s
+          )
+        );
+      }
+      setDominoAlert((cur) =>
+        cur
+          ? { ...cur, risks: cur.risks.filter((r) => r.stopId !== risk.stopId) }
+          : null
+      );
+      showToast('Applied 1-Tap Domino Smart Fix');
+    },
+
+    // Divide & Conquer Parallel Tracks
+    rejoinParallelTrack: (dayId, stopId) => {
+      updateDayStops(dayId, (stops) =>
+        stops.map((s) =>
+          s.id === stopId ? { ...s, parallelTrack: undefined } : s
+        )
+      );
+      showToast('Rejoined everyone onto a single shared track');
+    },
+
+    // Booking Queue & Packing / Countdown
+    addToBookingQueue: (item) => {
+      setBookingQueue((q) =>
+        q.some((x) => x.id === item.id) ? q : [...q, item]
+      );
+      showToast(`Added "${item.title}" to Booking Queue`);
+    },
+    removeFromQueue: (id) => {
+      setBookingQueue((q) => q.filter((x) => x.id !== id));
+    },
+    togglePackingItem: (id) => {
+      setState((prev) => ({
+        ...prev,
+        packingChecked: {
+          ...prev.packingChecked,
+          [id]: !prev.packingChecked?.[id],
+        },
+      }));
+    },
+    addCustomPackingItem: (label) => {
+      setState((prev) => ({
+        ...prev,
+        customPackingItems: [
+          ...(prev.customPackingItems || []),
+          { id: `pk_custom_${Date.now()}`, label },
+        ],
+      }));
+    },
+    removeCustomPackingItem: (id) => {
+      setState((prev) => ({
+        ...prev,
+        customPackingItems: (prev.customPackingItems || []).filter(
+          (x) => x.id !== id
+        ),
+      }));
+    },
+    toggleCountdownItem: (id) => {
+      setState((prev) => ({
+        ...prev,
+        countdownChecked: {
+          ...prev.countdownChecked,
+          [id]: !prev.countdownChecked?.[id],
+        },
+      }));
+    },
+
+    // Expenses & Settlement
+    addExpense: (expense) => {
+      setState((prev) => ({
+        ...prev,
+        expenses: [
+          { id: `ex_${Date.now()}`, ...expense },
+          ...(prev.expenses || []),
+        ],
+      }));
+      showToast(`Logged receipt: ${expense.title}`);
+    },
+    deleteExpense: (id) => {
+      setState((prev) => ({
+        ...prev,
+        expenses: (prev.expenses || []).filter((x) => x.id !== id),
+      }));
+    },
+    toggleSettledTransfer: (transferId) => {
+      setState((prev) => ({
+        ...prev,
+        settledTransfers: {
+          ...prev.settledTransfers,
+          [transferId]: !prev.settledTransfers?.[transferId],
+        },
+      }));
+    },
+
+    // Group
+    removeTraveler: (id) => {
+      setState((prev) => ({
+        ...prev,
+        travelers: prev.travelers.filter((t) => t.id !== id),
+      }));
+      if (activeVoter === id && state.travelers[0]) {
+        setActiveVoter(state.travelers[0].id);
+      }
+      showToast('Removed traveler from group');
+    },
+
+    // Wallet
+    addWalletItem: (item) => {
+      setState((prev) => ({
+        ...prev,
+        wallet: [{ id: `w_${Date.now()}`, ...item }, ...(prev.wallet || [])],
+      }));
+      showToast(`Saved ${item.code} to Wallet`);
+    },
+    deleteWalletItem: (id) => {
+      setState((prev) => ({
+        ...prev,
+        wallet: (prev.wallet || []).filter((w) => w.id !== id),
+      }));
+    },
+  };
+
+  // Modal Callbacks
+  const handleSaveHub = (kind, draft) => {
+    setState((prev) => {
+      const next = { ...prev };
+      if (kind === 'arrival') {
+        next.arrivalHub = draft;
+        const hub = HUBS_BY_ID[draft.hubId] || TRANSPORT_HUBS[0];
+        const arrDur =
+          (Number(draft.customsMins) || 45) +
+          (Number(draft.transferMins) || 30);
+        next.days = prev.days.map((d) =>
+          d.id === 'd1'
+            ? {
+                ...d,
+                stops: sortByStartMins(
+                  d.stops.map((s) => {
+                    if (s.anchor === 'arrival') {
+                      return {
+                        ...s,
+                        title: `Arrive ${hub.name} (${hub.code}) · ${draft.carrierRef}`,
+                        startTime: draft.landingTime,
+                        durationMins: arrDur,
+                      };
+                    }
+                    if (s.anchor === 'checkin') {
+                      return { ...s, startTime: draft.hotelCheckInTime };
+                    }
+                    return s;
+                  })
+                ),
+              }
+            : d
+        );
+      } else {
+        next.departureHub = draft;
+        const hub = HUBS_BY_ID[draft.hubId] || TRANSPORT_HUBS[0];
+        const checkInStart = fromMins(
+          toMins(draft.departureTime) - (Number(draft.checkInBufferMins) || 150)
+        );
+        const lastDayId = prev.days[prev.days.length - 1]?.id;
+        next.days = prev.days.map((d) =>
+          d.id === lastDayId
+            ? {
+                ...d,
+                stops: sortByStartMins(
+                  d.stops.map((s) =>
+                    s.anchor === 'departure'
+                      ? {
+                          ...s,
+                          title: `Departure Check-In: ${hub.name} (${hub.code}) · ${draft.carrierRef}`,
+                          startTime: checkInStart,
+                          durationMins: Number(draft.checkInBufferMins) || 150,
+                        }
+                      : s
+                  )
+                ),
+              }
+            : d
+        );
+      }
+      return next;
+    });
+    showToast(`Updated ${kind} hub & synced itinerary timeline`);
+  };
+
+  const handleSaveTraveler = (travelerObj, isEdit) => {
+    const withDocDefaults = {
+      passportExpiry: '',
+      ktn: '',
+      seatPref: 'Window',
+      etaStatus: 'Not Applied',
+      ...travelerObj,
+    };
+    setState((prev) => ({
+      ...prev,
+      travelers: isEdit
+        ? prev.travelers.map((t) =>
+            t.id === withDocDefaults.id ? withDocDefaults : t
+          )
+        : [...prev.travelers, withDocDefaults],
+    }));
+    showToast(
+      isEdit
+        ? `Updated ${travelerObj.name}'s profile`
+        : `Added ${travelerObj.name} to trip`
+    );
+  };
+
+  const handleLogDelayAndRipple = (logEntry) => {
+    const shiftMins = Math.round((Number(logEntry.delayHours) || 1) * 60);
+    setState((prev) => ({
+      ...prev,
+      delayLogs: [
+        { id: `dl_${Date.now()}`, ...logEntry },
+        ...(prev.delayLogs || []),
+      ],
+      arrivalHub: {
+        ...prev.arrivalHub,
+        landingTime: fromMins(toMins(prev.arrivalHub.landingTime) + shiftMins),
+      },
+      days: prev.days.map((d) =>
+        d.id === 'd1'
+          ? {
+              ...d,
+              stops: sortByStartMins(
+                d.stops.map((s) =>
+                  s.anchor === 'checkin'
+                    ? s
+                    : {
+                        ...s,
+                        startTime: fromMins(toMins(s.startTime) + shiftMins),
+                      }
+                )
+              ),
+            }
+          : d
+      ),
+    }));
+    setSelectedDayId('d1');
+    setActiveTab('itinerary');
+    showToast(
+      `Logged ${logEntry.region} delay proof & rippled Day 1 by +${shiftMins}m!`
+    );
+  };
+
+  const handleAddSerendipityGem = (dayId, gem) => {
+    const day = state.days.find((d) => d.id === dayId);
+    if (!day) return;
+    const sorted = sortByStartMins((day.stops || []).filter((s) => !s.skipped));
+    let targetTime = '16:00';
+    for (let i = 0; i < sorted.length - 1; i += 1) {
+      const endA = toMins(sorted[i].startTime) + (sorted[i].durationMins || 60);
+      const startB = toMins(sorted[i + 1].startTime);
+      if (startB - endA >= gem.durationMins + 10) {
+        targetTime = fromMins(endA + 5);
+        break;
+      }
+    }
+    updateDayStops(dayId, (stops) => [
+      ...stops,
+      {
+        id: `s_ser_${gem.id}_${Date.now()}`,
+        title: `✨ ${gem.name}`,
+        startTime: targetTime,
+        durationMins: gem.durationMins,
+        costUSD: gem.costUSD,
+        note: `${gem.category} (${gem.walkMins}m away) · ${gem.note}`,
+      },
+    ]);
+    showToast(
+      `Dropped "${gem.name}" into Day ${day.dayNum} at ${formatTime12(
+        targetTime
+      )}!`
+    );
+  };
+
+  const handleQuickSearchSelect = (payload) => {
+    if (payload.type === 'tool') {
+      if (payload.tool === 'health') setHealthModalOpen(true);
+      else if (payload.tool === 'sync') syncLiveData(false);
+      else if (payload.tool === 'share') handleCopyShareLink();
+      else if (payload.tool === 'dark') setDarkMode((d) => !d);
+      else if (payload.tool === 'emergency') setEmergencyVaultOpen(true);
+      else if (payload.tool === 'chef') setChefCardOpen(true);
+      else if (payload.tool === 'delay') setFlightDelayOpen(true);
+      else if (payload.tool === 'tipfx') setTipFxOpen(true);
+      else if (payload.tool === 'wrapped') setTripWrappedOpen(true);
+      return;
+    }
+    if (payload.type === 'stop') {
+      setSelectedDayId(payload.dayId);
+      setActiveTab('itinerary');
+      setHighlightedStopId(payload.stopId);
+      setTimeout(() => setHighlightedStopId(null), 2600);
+    } else if (payload.type === 'wallet') {
+      setActiveTab('wallet');
+      setHighlightedWalletId(payload.walletId);
+      setTimeout(() => setHighlightedWalletId(null), 2600);
+    } else if (payload.type === 'hotel') {
+      setHubSubTab('hotels');
+      setActiveTab('hub');
+    } else if (payload.type === 'packing') {
+      setHubSubTab('packing');
+      setActiveTab('hub');
+    } else if (payload.type === 'account') {
+      setHubSubTab('accounts');
+      setActiveTab('hub');
+    }
+  };
+
+  const handleJumpHealthAlert = (alert) => {
+    setHealthModalOpen(false);
+    const t = alert.target;
+    if (!t) return;
+    if (t.hubSubTab) setHubSubTab(t.hubSubTab);
+    if (t.dayId) setSelectedDayId(t.dayId);
+    if (t.tab) setActiveTab(t.tab);
+    if (t.stopId) {
+      setHighlightedStopId(t.stopId);
+      setTimeout(() => setHighlightedStopId(null), 2800);
+    }
+  };
+
+  const serendipityDay =
+    state.days.find((d) => d.id === serendipityDayId) ||
+    state.days.find((d) => d.id === selectedDayId) ||
+    state.days[0];
+
+  return (
+    <div className="min-h-screen bg-[#FAF8F4] text-[#16322B] pb-24">
+      {/* STICKY HEADER & TAB BAR */}
+      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-[#E7E1D6] shadow-xs">
+        <div className="max-w-6xl mx-auto px-3 sm:px-6 py-3 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            {/* Brand */}
+            <div className="flex items-center gap-2.5">
+              <div className="h-9 w-9 rounded-xl bg-[#16322B] text-white flex items-center justify-center shadow-sm">
+                <Compass className="h-5 w-5 text-amber-300" />
+              </div>
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="text-base font-extrabold tracking-tight text-[#16322B]">
+                    Roamly
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full bg-gradient-to-r from-[#16322B] to-[#C85A32] text-white text-[10px] font-extrabold">
+                    v35.2
+                  </span>
+                </div>
+                <div className="text-[11px] font-semibold text-[#6B726E]">
+                  {state.tripTitle}
+                </div>
+              </div>
+            </div>
+
+            {/* Right Utility Controls */}
+            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+              {/* NEW v35.2: Trip Health Diagnostics Attention Pill */}
+              <button
+                type="button"
+                onClick={() => setHealthModalOpen(true)}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-extrabold transition ${
+                  healthAlerts.length > 0
+                    ? 'bg-amber-50 border-amber-300 text-amber-950 hover:bg-amber-100'
+                    : 'bg-emerald-50 border-emerald-300 text-emerald-900'
+                }`}
+                title="Inspect Passport Guard, Schedule Conflicts, Deadlines & Budget Health"
+              >
+                <Activity className="h-3.5 w-3.5 text-[#C85A32]" />
+                <span>
+                  {healthAlerts.length > 0
+                    ? `${healthAlerts.length} Alert${
+                        healthAlerts.length > 1 ? 's' : ''
+                      }`
+                    : 'Healthy ✓'}
+                </span>
+              </button>
+
+              {/* 6-Add-On Care Dock Trigger */}
+              <button
+                type="button"
+                onClick={actions.goToCareAddOns}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-extrabold transition ${
+                  activeAddOnsCount > 0
+                    ? 'bg-sky-50 border-sky-300 text-sky-950'
+                    : 'bg-[#FAF8F4] border-[#E7E1D6] text-[#6B726E] hover:text-[#16322B]'
+                }`}
+                title="Manage All 6 Optional Plug-In Travel Add-Ons"
+              >
+                {activeAddOnsCount > 0 ? (
+                  <>
+                    {care.mobility?.enabled && (
+                      <Accessibility className="h-3.5 w-3.5 text-sky-700" />
+                    )}
+                    {care.infant?.enabled && (
+                      <Baby className="h-3.5 w-3.5 text-[#C85A32]" />
+                    )}
+                    {care.pet?.enabled && (
+                      <Heart className="h-3.5 w-3.5 text-emerald-700" />
+                    )}
+                    {care.dietary?.enabled && (
+                      <Utensils className="h-3.5 w-3.5 text-rose-700" />
+                    )}
+                    {care.ev?.enabled && (
+                      <BatteryCharging className="h-3.5 w-3.5 text-teal-700" />
+                    )}
+                    {care.photo?.enabled && (
+                      <Camera className="h-3.5 w-3.5 text-indigo-700" />
+                    )}
+                    <span className="hidden sm:inline">
+                      {activeAddOnsCount} ON
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <Sliders className="h-3.5 w-3.5" />
+                    <span className="hidden md:inline">6 Add-Ons</span>
+                  </>
+                )}
+              </button>
+
+              {/* Live FX & Weather Sync Button */}
+              <button
+                type="button"
+                onClick={() => syncLiveData(false)}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-[#E7E1D6] bg-[#FAF8F4] hover:border-[#16322B] text-xs font-extrabold text-[#16322B]"
+                title="Sync Free Live ECB Exchange Rates & Open-Meteo Weather"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 text-emerald-600 ${
+                    liveSync.syncing ? 'animate-spin' : ''
+                  }`}
+                />
+                <span className="hidden lg:inline">Live Sync</span>
+              </button>
+
+              {/* 1-Tap Offline Emergency SOS Vault */}
+              <button
+                type="button"
+                onClick={() => setEmergencyVaultOpen(true)}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-rose-300 bg-rose-50 hover:bg-rose-100 text-rose-900 text-xs font-extrabold"
+                title="Offline Emergency, Medical & Travel Insurance Vault"
+              >
+                <ShieldAlert className="h-3.5 w-3.5" />
+                <span className="hidden md:inline">SOS</span>
+              </button>
+
+              {/* Global Cmd/Ctrl+K Quick Search */}
+              <button
+                type="button"
+                onClick={() => setQuickSearchOpen(true)}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-[#E7E1D6] bg-[#FAF8F4] hover:border-[#16322B] text-xs font-bold text-[#16322B]"
+              >
+                <Search className="h-3.5 w-3.5 text-[#C85A32]" />
+                <kbd className="px-1.5 py-0.5 rounded bg-white border border-[#E7E1D6] text-[10px] font-extrabold">
+                  ⌘K
+                </kbd>
+              </button>
+
+              {/* Live Mode Toggle */}
+              <button
+                type="button"
+                onClick={() => setLiveMode((m) => !m)}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-extrabold border transition ${
+                  liveMode
+                    ? 'bg-[#C85A32] text-white border-[#C85A32] shadow-sm'
+                    : 'bg-[#FAF8F4] text-[#16322B] border-[#E7E1D6]'
+                }`}
+              >
+                <FastForward className="h-3.5 w-3.5" />
+                <span>{liveMode ? 'Live ON' : 'Live'}</span>
+              </button>
+
+              {/* Currency Selector */}
+              <select
+                value={state.currency}
+                onChange={(e) =>
+                  setState((prev) => ({ ...prev, currency: e.target.value }))
+                }
+                className="px-2 py-1.5 rounded-xl border border-[#E7E1D6] bg-[#FAF8F4] text-xs font-extrabold text-[#16322B]"
+              >
+                <option value="USD">USD ($)</option>
+                <option value="GBP">GBP (£)</option>
+                <option value="EUR">EUR (€)</option>
+              </select>
+
+              {/* NEW v35.2: Night-Flight Dark Mode Toggle */}
+              <button
+                type="button"
+                onClick={() => setDarkMode((d) => !d)}
+                className="p-1.5 rounded-xl border border-[#E7E1D6] bg-[#FAF8F4] hover:border-[#16322B] text-[#16322B]"
+                title={
+                  darkMode
+                    ? 'Switch to Light Mode'
+                    : 'Switch to Night-Flight Dark Mode'
+                }
+              >
+                {darkMode ? (
+                  <Sun className="h-4 w-4 text-amber-400" />
+                ) : (
+                  <Moon className="h-4 w-4 text-[#16322B]" />
+                )}
+              </button>
+
+              {/* Save / JSON Backup */}
+              <button
+                type="button"
+                onClick={() => setBackupOpen(true)}
+                className="inline-flex items-center gap-1 px-2 py-1.5 rounded-xl border border-[#E7E1D6] bg-white hover:bg-[#FAF8F4] text-[11px] font-bold text-emerald-800"
+                title={`Auto-saved at ${lastSavedAt}`}
+              >
+                <Save className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+
+          {/* Main 7-Tab Navigation */}
+          <nav className="flex items-center gap-1 overflow-x-auto pb-0.5">
+            {MAIN_TABS.map((tab) => {
+              const Icon = tab.icon;
+              const active = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-extrabold transition ${
+                    active
+                      ? 'bg-[#16322B] text-white shadow-sm'
+                      : 'text-[#6B726E] hover:bg-[#FAF8F4] hover:text-[#16322B]'
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+        </div>
+      </header>
+
+      {/* ACTIVE SCREEN CONTENT */}
+      <main
+        className="max-w-6xl mx-auto px-3 sm:px-6 py-5"
+        data-fx={liveSync.fxTick}
+      >
+        {activeTab === 'trip' && (
+          <TripTab state={state} activeVoter={activeVoter} actions={actions} />
+        )}
+        {activeTab === 'itinerary' && (
+          <ItineraryTab
+            state={state}
+            selectedDayId={selectedDayId}
+            setSelectedDayId={setSelectedDayId}
+            activeVoter={activeVoter}
+            setActiveVoter={setActiveVoter}
+            liveMode={liveMode}
+            setLiveMode={setLiveMode}
+            highlightedStopId={highlightedStopId}
+            liveSync={liveSync}
+            actions={actions}
+          />
+        )}
+        {activeTab === 'hub' && (
+          <TravelHubTab
+            state={state}
+            hubSubTab={hubSubTab}
+            setHubSubTab={setHubSubTab}
+            activeVoter={activeVoter}
+            bookingQueue={bookingQueue}
+            actions={actions}
+          />
+        )}
+        {activeTab === 'budget' && (
+          <BudgetTab state={state} liveSync={liveSync} actions={actions} />
+        )}
+        {activeTab === 'research' && <ResearchTab state={state} />}
+        {activeTab === 'group' && (
+          <GroupTab
+            state={state}
+            activeVoter={activeVoter}
+            setActiveVoter={setActiveVoter}
+            actions={actions}
+          />
+        )}
+        {activeTab === 'wallet' && (
+          <WalletTab
+            state={state}
+            highlightedWalletId={highlightedWalletId}
+            actions={actions}
+          />
+        )}
+      </main>
+
+      {/* TOAST FEEDBACK */}
+      {toast && (
+        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-full bg-[#16322B] text-white text-xs font-extrabold shadow-xl flex items-center gap-2 border border-white/15">
+          <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" />
+          <span>{toast}</span>
+        </div>
+      )}
+
+      {/* SLEEK 2-COLUMN CO-PILOT TOOLBOX FAB */}
+      <ContextualFab
+        open={fabOpen}
+        setOpen={setFabOpen}
+        healthCount={healthAlerts.length}
+        onQuickSearch={() => setQuickSearchOpen(true)}
+        onDiscoverStops={() => {
+          setActiveTab('itinerary');
+          setAddStopOpen(true);
+        }}
+        onQuickExpense={() => setQuickExpenseOpen(true)}
+        onQuickDomino15={() => {
+          setActiveTab('itinerary');
+          setLiveMode(true);
+          actions.applyDominoShift(selectedDayId, 0, 15);
+        }}
+        onTipFxCalc={() => setTipFxOpen(true)}
+        onEmergencyVault={() => setEmergencyVaultOpen(true)}
+        onChefCard={() => setChefCardOpen(true)}
+        onFlightDelay={() => setFlightDelayOpen(true)}
+        onTripWrapped={() => setTripWrappedOpen(true)}
+        onAirportNav={() => setAirportNavOpen(true)}
+        onTripHealth={() => setHealthModalOpen(true)}
+        onCopyShareLink={handleCopyShareLink}
+        onToggleDarkMode={() => setDarkMode((d) => !d)}
+        onSyncLive={() => syncLiveData(false)}
+      />
+
+      {/* NEW v35.2: TRIP HEALTH DIAGNOSTICS CHECKLIST MODAL */}
+      <ModalShell
+        open={healthModalOpen}
+        onClose={() => setHealthModalOpen(false)}
+        title="Trip Health Diagnostics & Pre-Flight Checks"
+        subtitle="Automatically scans passports (6-month rule), UK ETA, opening hours, transit gaps, T-60 deadlines & budget cap"
+        maxWidth="max-w-2xl"
+      >
+        <div className="space-y-3">
+          {healthAlerts.length === 0 ? (
+            <div className="rounded-2xl bg-emerald-50 border border-emerald-300 p-6 text-center space-y-2">
+              <CheckCircle2 className="h-8 w-8 text-emerald-600 mx-auto" />
+              <div className="text-sm font-extrabold text-emerald-950">
+                All Clear! Your Scotland Trip Passed Every Health Check
+              </div>
+              <p className="text-xs text-emerald-900">
+                Passports meet the 6-month validity rule, zero schedule
+                conflicts detected, and your budget is within target.
+              </p>
+            </div>
+          ) : (
+            healthAlerts.map((alert) => (
+              <div
+                key={alert.id}
+                className={`rounded-2xl border p-3.5 flex flex-wrap items-center justify-between gap-3 ${
+                  alert.severity === 'high'
+                    ? 'bg-rose-50 border-rose-300'
+                    : 'bg-amber-50 border-amber-300'
+                }`}
+              >
+                <div className="space-y-0.5 flex-1 min-w-[200px]">
+                  <div className="flex items-center gap-1.5">
+                    <AlertTriangle
+                      className={`h-3.5 w-3.5 shrink-0 ${
+                        alert.severity === 'high'
+                          ? 'text-rose-700'
+                          : 'text-amber-700'
+                      }`}
+                    />
+                    <span className="px-2 py-0.5 rounded-full bg-white border border-black/10 text-[10px] font-extrabold uppercase text-[#16322B]">
+                      {alert.category}
+                    </span>
+                  </div>
+                  <div className="text-xs font-extrabold text-[#16322B] mt-1">
+                    {alert.title}
+                  </div>
+                  <div className="text-[11px] text-[#6B726E]">
+                    {alert.detail}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {alert.fixAction?.type === 'fix_time' && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        actions.fixStopTime(
+                          alert.fixAction.dayId,
+                          alert.fixAction.stopId,
+                          alert.fixAction.time
+                        )
+                      }
+                      className="px-2.5 py-1.5 rounded-xl bg-rose-700 hover:bg-rose-800 text-white text-[11px] font-extrabold"
+                    >
+                      1-Click Fix ({formatTime12(alert.fixAction.time)})
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => handleJumpHealthAlert(alert)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#16322B] text-white text-[11px] font-extrabold"
+                  >
+                    Inspect <ArrowRight className="h-3 w-3" />
+                  </button>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      </ModalShell>
+
+      {/* CORE MODALS */}
+      <AirportNavModal
+        open={airportNavOpen}
+        onClose={() => setAirportNavOpen(false)}
+        state={state}
+        onReserveTransfer={(opt, hub) => {
+          actions.addWalletItem({
+            title: `${hub.code} Ground Transfer: ${opt.name}`,
+            provider: 'Roamly Transit',
+            code: `TR-${Math.floor(1000 + Math.random() * 9000)}`,
+            status: 'Reserved',
+            costUSD: opt.costUSD,
+          });
+          setAirportNavOpen(false);
+        }}
+      />
+
+      <HubEditModal
+        modal={hubEditModal}
+        onClose={() => setHubEditModal(null)}
+        onSave={handleSaveHub}
+      />
+
+      <HotelSwapModal
+        cityId={hotelSwapCityId}
+        state={state}
+        onClose={() => setHotelSwapCityId(null)}
+        onSelectHotel={actions.assignHotelToCity}
+      />
+
+      <PartnerConnectModal
+        partner={partnerModal}
+        onClose={() => setPartnerModal(null)}
+        onSave={(id, patch) => {
+          setState((prev) => ({
+            ...prev,
+            partners: prev.partners.map((p) =>
+              p.id === id ? { ...p, ...patch } : p
+            ),
+          }));
+          showToast(
+            patch.connected ? 'Account connected!' : 'Account disconnected'
+          );
+        }}
+      />
+
+      <CustomPartnerModal
+        open={customPartnerOpen}
+        onClose={() => setCustomPartnerOpen(false)}
+        onAdd={(draft) => {
+          setState((prev) => ({
+            ...prev,
+            partners: [
+              { id: `cp_${Date.now()}`, ...draft, connected: true },
+              ...prev.partners,
+            ],
+          }));
+          showToast(`Added & connected ${draft.name}`);
+        }}
+      />
+
+      <BackupModal
+        open={backupOpen}
+        onClose={() => setBackupOpen(false)}
+        state={state}
+        lastSavedAt={lastSavedAt}
+        onImportJson={(raw) => {
+          try {
+            const parsed = JSON.parse(raw);
+            if (!parsed.days || !parsed.cities) throw new Error('Invalid');
+            setState(hydrateSavedState(parsed));
+            showToast('Restored trip from JSON backup!');
+            return true;
+          } catch (_err) {
+            showToast('Could not parse JSON — please check the backup text');
+            return false;
+          }
+        }}
+        onResetTrip={() => {
+          setState(createInitialState());
+          showToast('Reset to default Scotland Highlands & Skye trip');
+        }}
+      />
+
+      <CheckoutQueueModal
+        open={checkoutOpen}
+        onClose={() => setCheckoutOpen(false)}
+        queue={bookingQueue}
+        currency={state.currency}
+        onRemove={actions.removeFromQueue}
+        onConfirmAll={() => {
+          bookingQueue.forEach((item) => {
+            actions.addWalletItem({
+              title: item.title,
+              provider: item.provider,
+              code: `RP-${Math.floor(10000 + Math.random() * 90000)}`,
+              status: 'Confirmed',
+              costUSD: item.costUSD,
+            });
+          });
+          setBookingQueue([]);
+          setActiveTab('wallet');
+          showToast('All queued bookings confirmed & saved to Wallet!');
+        }}
+      />
+
+      <QuickExpenseModal
+        open={quickExpenseOpen}
+        onClose={() => setQuickExpenseOpen(false)}
+        state={state}
+        selectedDayId={selectedDayId}
+        onAddExpense={actions.addExpense}
+      />
+
+      <DiscoverStopModal
+        open={addStopOpen}
+        onClose={() => setAddStopOpen(false)}
+        state={state}
+        selectedDayId={selectedDayId}
+        activeVoter={activeVoter}
+        onVote={actions.castVote}
+        onAddVenueStop={(dayId, venue, startTime) => {
+          updateDayStops(dayId, (stops) => [
+            ...stops,
+            {
+              id: `s_${venue.id}_${Date.now()}`,
+              venueId: venue.id,
+              startTime,
+              durationMins: venue.durationMins,
+            },
+          ]);
+          showToast(`Added ${venue.name} at ${formatTime12(startTime)}`);
+        }}
+        onAddCustomStop={(dayId, custom) => {
+          updateDayStops(dayId, (stops) => [
+            ...stops,
+            { id: `s_custom_${Date.now()}`, ...custom },
+          ]);
+          showToast(`Added "${custom.title}" to Day timeline`);
+        }}
+      />
+
+      <SplitTrackModal
+        modal={splitModal}
+        state={state}
+        onClose={() => setSplitModal(null)}
+        onSave={(dayId, stopId, parallelTrack) => {
+          updateDayStops(dayId, (stops) =>
+            stops.map((s) => (s.id === stopId ? { ...s, parallelTrack } : s))
+          );
+          showToast('Saved Divide & Conquer parallel track!');
+        }}
+      />
+
+      <TravelerQuizModal
+        modal={quizModal}
+        onClose={() => setQuizModal(null)}
+        onSaveTraveler={handleSaveTraveler}
+      />
+
+      <TravelerEditModal
+        modal={travelerEditModal}
+        onClose={() => setTravelerEditModal(null)}
+        onSaveTraveler={handleSaveTraveler}
+      />
+
+      <QuickSearchModal
+        open={quickSearchOpen}
+        onClose={() => setQuickSearchOpen(false)}
+        state={state}
+        onSelectResult={handleQuickSearchSelect}
+      />
+
+      {/* ULTIMATE CO-PILOT & CONCIERGE MODALS */}
+      <EmergencyVaultModal
+        open={emergencyVaultOpen}
+        onClose={() => setEmergencyVaultOpen(false)}
+        state={state}
+        onUpdateInsurance={(patch) =>
+          setState((prev) => ({
+            ...prev,
+            insuranceInfo: { ...(prev.insuranceInfo || {}), ...patch },
+          }))
+        }
+      />
+
+      <ChefAllergyCardModal
+        open={chefCardOpen}
+        onClose={() => setChefCardOpen(false)}
+        state={state}
+        onChangeLanguage={(lang) =>
+          actions.updateCareAddOn('dietary', { language: lang })
+        }
+      />
+
+      <FlightDelayShieldModal
+        open={flightDelayOpen}
+        onClose={() => setFlightDelayOpen(false)}
+        state={state}
+        onLogDelayAndRipple={handleLogDelayAndRipple}
+      />
+
+      <TipFxModal
+        open={tipFxOpen}
+        onClose={() => setTipFxOpen(false)}
+        state={state}
+      />
+
+      <SerendipityModal
+        open={Boolean(serendipityDayId)}
+        onClose={() => setSerendipityDayId(null)}
+        day={serendipityDay}
+        currency={state.currency}
+        onAddGem={handleAddSerendipityGem}
+      />
+
+      <TripWrappedModal
+        open={tripWrappedOpen}
+        onClose={() => setTripWrappedOpen(false)}
+        state={state}
+      />
+    </div>
+  );
+}
+
+export default function App() {
+  return (
+    <AppErrorBoundary>
+      <RoamlyMain />
+    </AppErrorBoundary>
+  );
+}

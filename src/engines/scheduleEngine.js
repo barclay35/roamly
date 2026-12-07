@@ -1,0 +1,1012 @@
+// ============================================================================
+// Roamly v35 — Scheduling, Transit Gaps, Guardrails, Domino, Rain,
+// Accessible Swaps, 6-Add-On Smart Discovery, Dynamic Packing & Research Q+A
+// File: src/engines/scheduleEngine.js
+// ============================================================================
+
+import {
+  toMins,
+  fromMins,
+  formatTime12,
+  formatDateShort,
+  addDaysISO,
+  sortByStartMins,
+  haversineMiles,
+} from '../utils/formatters';
+import {
+  VENUES,
+  VENUES_BY_ID,
+  HOTELS,
+  HOTELS_BY_ID,
+  LOCATION_COORDS,
+} from '../data/catalog';
+import { VENUE_EXTRA_META } from '../data/ultimateData';
+import { TRANSPORT_HUBS } from '../data/hubs';
+
+/**
+ * Checks a single stop against operating hours, last admission, and booking lead times.
+ */
+export const evaluateGuardrails = (stop, venue, dayDate, tripStartDate) => {
+  if (!venue) return [];
+  const warnings = [];
+  const start = toMins(stop.startTime);
+  const end = start + (stop.durationMins || venue.durationMins || 60);
+
+  if (typeof venue.openMins === 'number' && start < venue.openMins) {
+    warnings.push({
+      type: 'hours',
+      text: `Opens at ${formatTime12(
+        fromMins(venue.openMins)
+      )} (scheduled ${formatTime12(stop.startTime)})`,
+      fixTime: fromMins(venue.openMins),
+    });
+  }
+
+  if (typeof venue.lastEntryMins === 'number' && start > venue.lastEntryMins) {
+    warnings.push({
+      type: 'hours',
+      text: `Past last admission (${formatTime12(
+        fromMins(venue.lastEntryMins)
+      )})`,
+      fixTime: fromMins(
+        Math.max(venue.openMins || 540, venue.lastEntryMins - 60)
+      ),
+    });
+  } else if (typeof venue.closeMins === 'number' && end > venue.closeMins) {
+    warnings.push({
+      type: 'hours',
+      text: `Closes at ${formatTime12(fromMins(venue.closeMins))}`,
+      fixTime: fromMins(
+        Math.max(
+          venue.openMins || 540,
+          venue.closeMins - (stop.durationMins || 60)
+        )
+      ),
+    });
+  }
+
+  if (venue.leadTimeDays >= 14) {
+    const bookBy = addDaysISO(dayDate || tripStartDate, -venue.leadTimeDays);
+    warnings.push({
+      type: 'leadtime',
+      text: `Book ${venue.leadTimeDays}d ahead (by ${formatDateShort(bookBy)})`,
+    });
+  }
+
+  return warnings;
+};
+
+/**
+ * Finds the best unused Step-Free / Accessible alternative in the same city for a stop.
+ */
+export const findAccessibleAlternative = (day, currentVenueId) => {
+  const usedIds = new Set(
+    (day.stops || []).map((s) => s.venueId).filter(Boolean)
+  );
+  const cur = VENUES_BY_ID[currentVenueId];
+  const candidates = VENUES.filter(
+    (v) =>
+      v.city === day.city &&
+      v.stepFree &&
+      v.id !== currentVenueId &&
+      !usedIds.has(v.id)
+  );
+  return (
+    candidates.find((v) => cur && v.category === cur.category) ||
+    candidates.find((v) => v.category !== 'Dining') ||
+    candidates[0] ||
+    null
+  );
+};
+
+/**
+ * Resolves coordinates and a Google Maps query for any itinerary stop.
+ */
+export const getStopLocationMeta = (stop, day, state) => {
+  if (stop.venueId && VENUES_BY_ID[stop.venueId]) {
+    const v = VENUES_BY_ID[stop.venueId];
+    return {
+      query: `${v.name}, ${v.city}, Scotland`,
+      coords:
+        LOCATION_COORDS[v.id] ||
+        LOCATION_COORDS[v.city] ||
+        LOCATION_COORDS.Edinburgh,
+    };
+  }
+  if (stop.anchor === 'arrival') {
+    const hub =
+      TRANSPORT_HUBS.find((h) => h.id === state.arrivalHub.hubId) ||
+      TRANSPORT_HUBS[0];
+    return {
+      query: `${hub.name}, ${hub.city}`,
+      coords: LOCATION_COORDS[hub.id] || LOCATION_COORDS.edi,
+    };
+  }
+  if (stop.anchor === 'departure') {
+    const hub =
+      TRANSPORT_HUBS.find((h) => h.id === state.departureHub.hubId) ||
+      TRANSPORT_HUBS[0];
+    return {
+      query: `${hub.name}, ${hub.city}`,
+      coords: LOCATION_COORDS[hub.id] || LOCATION_COORDS.edi,
+    };
+  }
+  if (
+    stop.anchor === 'luggage' ||
+    stop.anchor === 'checkin' ||
+    stop.anchor === 'nap' ||
+    stop.anchor === 'rest'
+  ) {
+    const cityObj =
+      state.cities.find((c) => c.id === day.cityId) || state.cities[0];
+    const hotel = HOTELS_BY_ID[cityObj?.hotelId] || HOTELS[0];
+    return {
+      query: `${hotel.name}, ${hotel.city}`,
+      coords:
+        LOCATION_COORDS[hotel.id] ||
+        LOCATION_COORDS[day.city] ||
+        LOCATION_COORDS.Edinburgh,
+    };
+  }
+  return {
+    query: `${stop.title || day.city}, ${day.city}, Scotland`,
+    coords: LOCATION_COORDS[day.city] || LOCATION_COORDS.Edinburgh,
+  };
+};
+
+/**
+ * Computes transit mode, duration, distance, and impossible-gap alerts between two stops.
+ */
+export const computeInterStopTransit = (stopA, stopB, day, state) => {
+  if (!stopA || !stopB || stopA.skipped || stopB.skipped) return null;
+
+  const endA = toMins(stopA.startTime) + (stopA.durationMins || 60);
+  const startB = toMins(stopB.startTime);
+  const availableMins = startB - endA;
+  const mobilityOn = Boolean(state.careAddOns?.mobility?.enabled);
+
+  if (stopA.anchor === 'arrival' && stopB.anchor === 'luggage') {
+    const transferM = Number(state.arrivalHub.transferMins) || 30;
+    const isImpossible = availableMins < 0;
+    return {
+      mode: 'transfer',
+      mins: transferM,
+      distanceMiles: 7.8,
+      label: `Airport transfer included (${transferM}m Tram / Uber)`,
+      availableMins,
+      isImpossible,
+      recommendedStartTime: fromMins(endA + 10),
+      mapsUrl: `https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(
+        getStopLocationMeta(stopA, day, state).query
+      )}&destination=${encodeURIComponent(
+        getStopLocationMeta(stopB, day, state).query
+      )}&travelmode=transit`,
+      showUber: true,
+    };
+  }
+
+  const locA = getStopLocationMeta(stopA, day, state);
+  const locB = getStopLocationMeta(stopB, day, state);
+  const straightMiles = haversineMiles(locA.coords, locB.coords);
+  const routeMiles = Number(Math.max(0.05, straightMiles * 1.25).toFixed(1));
+  const walkThreshold = mobilityOn ? 0.45 : 1.25;
+
+  let mode = 'walk';
+  let mins = 5;
+  if (straightMiles < 0.06) {
+    mode = 'walk';
+    mins = mobilityOn ? 5 : 3;
+  } else if (
+    routeMiles <= walkThreshold &&
+    day.city !== 'Isle of Skye' &&
+    stopB.anchor !== 'departure'
+  ) {
+    mode = 'walk';
+    const paceMph = mobilityOn ? 1.9 : 2.6;
+    mins = Math.max(4, Math.round((routeMiles / paceMph) * 60));
+  } else {
+    mode = 'drive';
+    const avgMph = day.city === 'Edinburgh' ? 19 : 36;
+    mins = Math.max(8, Math.round((routeMiles / avgMph) * 60) + 4);
+  }
+
+  const isImpossible = availableMins < mins;
+  const recommendedStartMins = Math.ceil((endA + mins + 5) / 5) * 5;
+
+  return {
+    mode,
+    mins,
+    distanceMiles: routeMiles,
+    label:
+      mode === 'walk'
+        ? `${mins} min ${
+            mobilityOn ? 'gentle walk' : 'walk'
+          } · ${routeMiles} mi`
+        : `${mins} min ${
+            mobilityOn ? 'car / taxi' : 'drive'
+          } · ${routeMiles} mi`,
+    availableMins,
+    isImpossible,
+    recommendedStartTime: fromMins(
+      Math.min(22 * 60 + 45, recommendedStartMins)
+    ),
+    mapsUrl: `https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(
+      locA.query
+    )}&destination=${encodeURIComponent(locB.query)}&travelmode=${
+      mode === 'walk' ? 'walking' : 'driving'
+    }`,
+    showUber: mode === 'drive' || mobilityOn || routeMiles >= 0.9,
+  };
+};
+
+/**
+ * Live "Domino Rescheduler": ripples downstream stop times while protecting anchors & rests.
+ */
+export const computeDominoRipple = (day, fromStopIndex, deltaMins) => {
+  const sorted = sortByStartMins(day.stops);
+  const risks = [];
+  let shiftedCount = 0;
+
+  const departureAnchor = sorted.find((s) => s.anchor === 'departure');
+  const restAnchor = sorted.find(
+    (s) => s.anchor === 'nap' || s.anchor === 'rest'
+  );
+
+  const nextStops = sorted.map((stop, idx) => {
+    if (idx < fromStopIndex || stop.skipped) return stop;
+    if (
+      stop.anchor === 'departure' ||
+      stop.anchor === 'nap' ||
+      stop.anchor === 'rest'
+    ) {
+      return stop;
+    }
+
+    const newStart = toMins(stop.startTime) + deltaMins;
+    const newEnd = newStart + (stop.durationMins || 60);
+    shiftedCount += 1;
+
+    const venue = stop.venueId ? VENUES_BY_ID[stop.venueId] : null;
+    const stopName = venue?.name || stop.title || 'Stop';
+
+    if (departureAnchor) {
+      const depStart = toMins(departureAnchor.startTime);
+      if (newEnd > depStart - 15) {
+        risks.push({
+          severity: 'high',
+          stopId: stop.id,
+          message: `"${stopName}" now runs until ${formatTime12(
+            fromMins(newEnd)
+          )}, colliding with your ${formatTime12(
+            departureAnchor.startTime
+          )} Departure Check-In.`,
+          action: 'trim_for_departure',
+        });
+      }
+    }
+
+    if (restAnchor) {
+      const restStart = toMins(restAnchor.startTime);
+      const restEnd = restStart + (restAnchor.durationMins || 60);
+      if (newStart < restEnd && newEnd > restStart) {
+        risks.push({
+          severity: 'medium',
+          stopId: stop.id,
+          message: `"${stopName}" overlaps your pinned Rest/Nap window (${formatTime12(
+            restAnchor.startTime
+          )}).`,
+          action: 'push_after_nap',
+        });
+      }
+    }
+
+    if (venue?.closeMins && newEnd > venue.closeMins) {
+      risks.push({
+        severity: 'medium',
+        stopId: stop.id,
+        message: `"${stopName}" would end past ${formatTime12(
+          fromMins(venue.closeMins)
+        )} closing.`,
+        action: 'shorten_stop',
+      });
+    }
+
+    return { ...stop, startTime: fromMins(newStart) };
+  });
+
+  return { nextStops: sortByStartMins(nextStops), risks, shiftedCount };
+};
+
+/**
+ * 1-Click Rain-Safe Plan B: swaps outdoor sightseeing/nature stops indoors.
+ */
+export const buildRainSafeDay = (day) => {
+  const usedIds = new Set(day.stops.map((s) => s.venueId).filter(Boolean));
+  const indoorPool = VENUES.filter(
+    (v) =>
+      v.city === day.city &&
+      v.indoor &&
+      v.category !== 'Dining' &&
+      !usedIds.has(v.id)
+  );
+
+  let poolIdx = 0;
+  let swappedCount = 0;
+  const swapNames = [];
+
+  const nextStops = day.stops.map((stop) => {
+    if (stop.anchor || !stop.venueId) return stop;
+    const cur = VENUES_BY_ID[stop.venueId];
+    if (!cur || cur.indoor || cur.category === 'Dining') return stop;
+    const replacement = indoorPool[poolIdx];
+    if (!replacement) return stop;
+
+    poolIdx += 1;
+    swappedCount += 1;
+    swapNames.push(`${cur.name} → ${replacement.name}`);
+    return {
+      ...stop,
+      venueId: replacement.id,
+      durationMins: replacement.durationMins,
+      rainSwappedFrom: cur.name,
+    };
+  });
+
+  return { nextStops, swappedCount, swapNames };
+};
+
+/**
+ * 1-Click Day-1 Jet-Lag Gentle Plan tailored to active Care Add-Ons.
+ */
+export const buildJetLagDay1 = (day, arrivalHub, hotel, careAddOns = {}) => {
+  const hub =
+    TRANSPORT_HUBS.find((h) => h.id === arrivalHub.hubId) || TRANSPORT_HUBS[0];
+  const landMins = toMins(arrivalHub.landingTime || '08:15');
+  const arrivalDur =
+    (Number(arrivalHub.customsMins) || 45) +
+    (Number(arrivalHub.transferMins) || 30);
+  const luggageStart = fromMins(landMins + arrivalDur + 10);
+  const coffeeStart = fromMins(landMins + arrivalDur + 45);
+  const gentleWalkStart = fromMins(landMins + arrivalDur + 105);
+  const lunchStart = fromMins(
+    Math.min(
+      toMins(arrivalHub.hotelCheckInTime || '15:00') - 95,
+      landMins + arrivalDur + 195
+    )
+  );
+  const checkInTime = arrivalHub.hotelCheckInTime || '15:00';
+  const hotelName = hotel?.name || 'Your Day-1 Hotel';
+
+  const extraCheckInNotes = [];
+  if (careAddOns?.infant?.enabled) {
+    extraCheckInNotes.push(`confirm crib setup for ${careAddOns.infant.name}`);
+  }
+  if (careAddOns?.mobility?.enabled) {
+    extraCheckInNotes.push(
+      'confirm step-free room & bell-desk luggage delivery'
+    );
+  }
+  if (careAddOns?.pet?.enabled) {
+    extraCheckInNotes.push(
+      `set up pet bed & water bowl for ${careAddOns.pet.petName}`
+    );
+  }
+
+  const gentleStops = [
+    {
+      id: 's_arr',
+      anchor: 'arrival',
+      title: `Arrive ${hub.name} (${hub.code}) · ${
+        arrivalHub.carrierRef || 'Inbound'
+      }`,
+      startTime: arrivalHub.landingTime || '08:15',
+      durationMins: arrivalDur,
+      costUSD: 0,
+      note: `Border & baggage (${arrivalHub.customsMins}m) + City transfer (${arrivalHub.transferMins}m).`,
+    },
+    {
+      id: 's_lug',
+      anchor: 'luggage',
+      title: `Bell-Desk Luggage Drop at ${hotelName}`,
+      startTime: luggageStart,
+      durationMins: 25,
+      costUSD: 0,
+      note: `Store luggage ahead of ${formatTime12(
+        checkInTime
+      )} room check-in.`,
+    },
+    {
+      id: 's_jl_coffee',
+      venueId: 'ed_cairngorm',
+      startTime: coffeeStart,
+      durationMins: 45,
+    },
+    {
+      id: 's_jl_gallery',
+      venueId: 'ed_gallery',
+      startTime: gentleWalkStart,
+      durationMins: 75,
+    },
+    {
+      id: 's_jl_lunch',
+      venueId: 'ed_dishoom',
+      startTime: lunchStart,
+      durationMins: 75,
+    },
+    {
+      id: 's_chk',
+      anchor: 'checkin',
+      title: `Hotel Check-In & Jet-Lag Reset (${hotelName})`,
+      startTime: checkInTime,
+      durationMins: 105,
+      costUSD: 0,
+      note:
+        extraCheckInNotes.length > 0
+          ? `Unpack, ${extraCheckInNotes.join(' & ')}, and rest before dinner.`
+          : 'Unpack, shower, and rest before an easy evening dinner.',
+    },
+    {
+      id: 's_jl_dinner',
+      venueId: 'ed_witchery',
+      startTime: '18:30',
+      durationMins: 105,
+    },
+  ];
+
+  return sortByStartMins(gentleStops);
+};
+
+/**
+ * Context-aware Discover & Add Stops engine scoring unused venues across all 6 Add-Ons.
+ */
+export const buildDaySuggestions = (day, travelers, careAddOns = {}) => {
+  const infantOn = Boolean(careAddOns?.infant?.enabled);
+  const mobilityOn = Boolean(careAddOns?.mobility?.enabled);
+  const petOn = Boolean(careAddOns?.pet?.enabled);
+  const photoOn = Boolean(careAddOns?.photo?.enabled);
+
+  const usedIds = new Set(day.stops.map((s) => s.venueId).filter(Boolean));
+  const sorted = sortByStartMins(day.stops.filter((s) => !s.skipped));
+  const gaps = [];
+
+  for (let i = 0; i < sorted.length - 1; i += 1) {
+    const endA = toMins(sorted[i].startTime) + (sorted[i].durationMins || 60);
+    const startB = toMins(sorted[i + 1].startTime);
+    if (startB - endA >= 65) {
+      gaps.push({
+        start: fromMins(endA + 15),
+        durationMins: startB - endA - 20,
+      });
+    }
+  }
+
+  const hasLunch = sorted.some((s) => {
+    const v = s.venueId ? VENUES_BY_ID[s.venueId] : null;
+    const m = toMins(s.startTime);
+    return v?.category === 'Dining' && m >= 11 * 60 + 30 && m <= 14 * 60 + 30;
+  });
+
+  const hasDinner = sorted.some((s) => {
+    const v = s.venueId ? VENUES_BY_ID[s.venueId] : null;
+    const m = toMins(s.startTime);
+    return v?.category === 'Dining' && m >= 17 * 60 + 30;
+  });
+
+  const groupInterests = new Set(
+    travelers.flatMap((t) => [...(t.interests || []), ...(t.foodGenres || [])])
+  );
+  const isRainy = day.weather.rainChance >= 50;
+
+  const suggestions = VENUES.filter(
+    (v) => v.city === day.city && !usedIds.has(v.id)
+  ).map((v) => {
+    const extra = VENUE_EXTRA_META[v.id] || {};
+    let score = 68;
+    const reasons = [];
+    const matchedInterests = (v.tags || []).filter((t) =>
+      groupInterests.has(t)
+    );
+
+    if (matchedInterests.length > 0) {
+      score += matchedInterests.length * 7;
+      reasons.push(`Matches ${matchedInterests.slice(0, 2).join(' & ')}`);
+    }
+    if (isRainy && v.indoor) {
+      score += 12;
+      reasons.push('Rain-Safe Indoor');
+    }
+    if (infantOn && v.babyFriendly) {
+      score += 8;
+      reasons.push(`${careAddOns.infant.name} Friendly`);
+    }
+    if (mobilityOn) {
+      if (v.stepFree) {
+        score += 14;
+        reasons.push(`Step-Free (${v.terrain})`);
+      } else if (v.terrain?.includes('Steep')) {
+        score -= 18;
+        reasons.push('Challenging Terrain');
+      }
+    }
+    if (petOn) {
+      if (extra.petFriendly) {
+        score += 10;
+        reasons.push(`Dog-Friendly (${careAddOns.pet.petName})`);
+      } else {
+        score -= 12;
+      }
+    }
+    if (photoOn && extra.droneAllowed) {
+      score += 8;
+      reasons.push('Drone-Permitted (UK CAA)');
+    }
+
+    let suggestedTime = gaps[0]?.start || '15:30';
+    if (v.category === 'Dining' && !hasLunch) {
+      suggestedTime = '12:30';
+      score += 10;
+      reasons.push('Fills Open Lunch Slot');
+    } else if (v.category === 'Dining' && !hasDinner) {
+      suggestedTime = '18:30';
+      score += 10;
+      reasons.push('Fills Open Dinner Slot');
+    } else if (gaps[0]) {
+      reasons.push(`Fits ${formatTime12(gaps[0].start)} Gap`);
+    }
+
+    return {
+      venue: v,
+      matchScore: Math.max(35, Math.min(99, score)),
+      reasons,
+      suggestedTime,
+    };
+  });
+
+  return {
+    gaps,
+    missingLunch: !hasLunch,
+    missingDinner: !hasDinner,
+    suggestions: suggestions.sort((a, b) => b.matchScore - a.matchScore),
+  };
+};
+
+/**
+ * Auto-generates Smart Packing List & Pre-Trip Countdown across ALL 6 Optional Plug-In Add-Ons!
+ */
+export const buildSmartPackingAndCountdown = (state) => {
+  const care = state.careAddOns || {};
+  const infantOn = Boolean(care.infant?.enabled);
+  const mobilityOn = Boolean(care.mobility?.enabled);
+  const petOn = Boolean(care.pet?.enabled);
+  const dietaryOn = Boolean(care.dietary?.enabled);
+  const evOn = Boolean(care.ev?.enabled);
+  const photoOn = Boolean(care.photo?.enabled);
+
+  const hasSkye = state.days.some((d) => d.city === 'Isle of Skye');
+  const hasRain = state.days.some((d) => d.weather.rainChance >= 50);
+  const hasHike = state.days.some((d) =>
+    d.stops.some((s) => VENUES_BY_ID[s.venueId]?.tags?.includes('Hiking'))
+  );
+  const hasFineDining = state.days.some((d) =>
+    d.stops.some((s) => VENUES_BY_ID[s.venueId]?.tags?.includes('Fine Dining'))
+  );
+
+  const packingItems = [
+    {
+      id: 'pk_passports',
+      cat: 'Docs & Tech',
+      label: 'Passports (valid 6+ mos) & printed hotel/car codes',
+      reason: 'International travel',
+    },
+    {
+      id: 'pk_eta',
+      cat: 'Docs & Tech',
+      label: 'UK Electronic Travel Authorisation (ETA) confirmation',
+      reason: 'Mandatory for UK entry',
+    },
+    {
+      id: 'pk_adapters',
+      cat: 'Docs & Tech',
+      label: '2x UK Type G Power Adapters + USB-C multi-charger',
+      reason: 'UK 3-pin sockets',
+    },
+    {
+      id: 'pk_esim',
+      cat: 'Docs & Tech',
+      label:
+        'Activate UK eSIM (Airalo / Holafly) + Offline Emergency HTML Sheet',
+      reason: 'Highlands cell dead zones',
+    },
+    {
+      id: 'pk_license',
+      cat: 'Docs & Tech',
+      label: "Driver's License & zero-FX credit card for car rental",
+      reason: 'Scotland road trip',
+    },
+  ];
+
+  if (hasRain) {
+    packingItems.push(
+      {
+        id: 'pk_rainjacket',
+        cat: 'Weather & Trail',
+        label: 'Packable waterproof shell jackets (hooded)',
+        reason: 'Rain forecast on Day 2 & 4',
+      },
+      {
+        id: 'pk_umbrella',
+        cat: 'Weather & Trail',
+        label: 'Windproof compact travel umbrella + dry-bag pouch',
+        reason: 'Highland gusts',
+      }
+    );
+  }
+  if (hasHike || hasSkye) {
+    packingItems.push(
+      {
+        id: 'pk_boots',
+        cat: 'Weather & Trail',
+        label: 'Waterproof supportive walking/hiking shoes & merino socks',
+        reason: 'Highlands & Isle of Skye',
+      },
+      {
+        id: 'pk_midge',
+        cat: 'Weather & Trail',
+        label: 'Smidge insect repellent (Highland midge protection)',
+        reason: 'Isle of Skye in June',
+      }
+    );
+  }
+  if (hasFineDining) {
+    packingItems.push({
+      id: 'pk_dining',
+      cat: 'Apparel',
+      label: 'Smart-casual evening outfits & closed-toe shoes',
+      reason: 'The Witchery & The Three Chimneys',
+    });
+  }
+
+  // Add-On 1: Accessibility & Senior Mobility
+  if (mobilityOn) {
+    const mobLabel = care.mobility.label || 'Mobility Care';
+    packingItems.push(
+      {
+        id: 'pk_mob_meds',
+        cat: `${mobLabel} Add-On`,
+        label:
+          'Carry-on prescription meds (original bottles) + physician summary',
+        reason: 'Never pack critical meds in checked bags',
+      },
+      {
+        id: 'pk_mob_aid',
+        cat: `${mobLabel} Add-On`,
+        label: care.mobility.wheelchairNeeded
+          ? 'Mobility aid gate-check tag, battery spec sheet & tire repair kit'
+          : 'Foldable walking cane / trekking pole & slip-resistant shoes',
+        reason: 'Damp stone & Highland paths',
+      },
+      {
+        id: 'pk_mob_badge',
+        cat: `${mobLabel} Add-On`,
+        label:
+          'Disabled Parking Placard / Blue Badge + travel insurance hotline',
+        reason: 'Priority UK accessible parking bays',
+      }
+    );
+  }
+
+  // Add-On 2: Infant & Toddler
+  if (infantOn) {
+    const babyName = care.infant.name || 'Baby';
+    packingItems.push(
+      {
+        id: 'pk_baby_seat',
+        cat: `${babyName} Care Add-On`,
+        label: 'Confirm ISOFIX rear-facing car seat with rental agency',
+        reason: 'Road trip safety',
+      },
+      {
+        id: 'pk_baby_carrier',
+        cat: `${babyName} Care Add-On`,
+        label: 'Ergonomic baby carrier + travel stroller rain cover',
+        reason: 'Edinburgh cobbles & castle steps',
+      },
+      {
+        id: 'pk_baby_sleep',
+        cat: `${babyName} Care Add-On`,
+        label: 'Portable sound machine, sleep sack & feeding kit',
+        reason: `Smooth ${formatTime12(care.infant.napTime)} hotel naps`,
+      }
+    );
+  }
+
+  // Add-On 3: Pet / Dog-Friendly
+  if (petOn) {
+    const pName = care.pet.petName || 'Pet';
+    packingItems.push(
+      {
+        id: 'pk_pet_docs',
+        cat: `Pet Travel Add-On (${pName})`,
+        label:
+          'Pet microchip certificate, rabies vaccination & UK Animal Health Certificate',
+        reason: 'UK border & hotel check-in',
+      },
+      {
+        id: 'pk_pet_lead',
+        cat: `Pet Travel Add-On (${pName})`,
+        label:
+          'Short non-retractable lead (mandatory near Highland sheep), collapsible bowl & towel',
+        reason: 'Skye trails & dog-friendly pubs',
+      }
+    );
+  }
+
+  // Add-On 4: Dietary & Chef Allergy Card
+  if (dietaryOn) {
+    packingItems.push(
+      {
+        id: 'pk_diet_meds',
+        cat: 'Dietary & Allergy Add-On',
+        label: '2x EpiPens / antihistamines + safe travel snacks in carry-on',
+        reason: `Active profile: ${(care.dietary.allergies || []).join(', ')}`,
+      },
+      {
+        id: 'pk_diet_card',
+        cat: 'Dietary & Allergy Add-On',
+        label:
+          'Save offline screenshot of Roamly Translated Chef Allergy Card',
+        reason: 'Zero-signal Highland dining',
+      }
+    );
+  }
+
+  // Add-On 5: EV Road-Trip
+  if (evOn) {
+    packingItems.push(
+      {
+        id: 'pk_ev_apps',
+        cat: 'EV Road-Trip Add-On',
+        label:
+          'Install ChargePlace Scotland, Ionity & Electroverse RFID card before departure',
+        reason: 'Highlands & Skye rapid chargers',
+      },
+      {
+        id: 'pk_ev_cable',
+        cat: 'EV Road-Trip Add-On',
+        label:
+          'Verify Type 2 destination cable is inside rental EV trunk at EDI pickup',
+        reason: 'Overnight hotel charging on Skye',
+      }
+    );
+  }
+
+  // Add-On 6: Photography & Drone
+  if (photoOn) {
+    packingItems.push(
+      {
+        id: 'pk_photo_kit',
+        cat: 'Photography & Drone Add-On',
+        label:
+          'Rain sleeve for camera, microfiber cloths, ND filter & travel tripod',
+        reason: 'Highland showers & Fairy Pools waterfalls',
+      },
+      {
+        id: 'pk_photo_drone',
+        cat: 'Photography & Drone Add-On',
+        label:
+          'UK CAA Operator ID sticker + Flyer ID PDF & spare LiPo fire-safe battery bag',
+        reason: 'UK drone compliance & airport security',
+      }
+    );
+  }
+
+  (state.customPackingItems || []).forEach((item) => {
+    packingItems.push({
+      id: item.id,
+      cat: 'Custom Items',
+      label: item.label,
+      reason: 'Added by you',
+    });
+  });
+
+  // Pre-Trip Booking Countdown
+  const countdownItems = [
+    {
+      id: 'cd_eta',
+      leadDays: 30,
+      dueDate: addDaysISO(state.startDate, -30),
+      title: 'Apply for UK ETA for all travelers',
+      category: 'Entry Requirement',
+      urgent: true,
+    },
+    {
+      id: 'cd_car',
+      leadDays: 45,
+      dueDate: addDaysISO(state.startDate, -45),
+      title: evOn
+        ? `Confirm ${care.ev.vehicleModel || 'EV SUV'} + Type 2 Cable at EDI`
+        : infantOn
+        ? 'Lock Automatic SUV + Rear-Facing Infant Car Seat'
+        : mobilityOn && care.mobility.wheelchairNeeded
+        ? 'Confirm Accessible / Large-Trunk Automatic SUV for Mobility Aid'
+        : 'Lock Automatic Hybrid SUV Rental at EDI',
+      category: 'Car Rental',
+      urgent: false,
+    },
+  ];
+
+  if (mobilityOn) {
+    countdownItems.push(
+      {
+        id: 'cd_mob_hotel',
+        leadDays: 30,
+        dueDate: addDaysISO(state.startDate, -30),
+        title:
+          'Confirm step-free ground-floor / lift rooms & roll-in showers with hotels',
+        category: 'Accessibility Add-On',
+        urgent: true,
+      },
+      {
+        id: 'cd_mob_airport',
+        leadDays: 7,
+        dueDate: addDaysISO(state.startDate, -7),
+        title:
+          'Pre-book Airline & EDI Airport Special Assistance (minimum 48h prior)',
+        category: 'Accessibility Add-On',
+        urgent: true,
+      }
+    );
+  }
+
+  if (petOn) {
+    countdownItems.push({
+      id: 'cd_pet_ahc',
+      leadDays: 10,
+      dueDate: addDaysISO(state.startDate, -10),
+      title: `Vet appointment for ${care.pet.petName}'s UK Animal Health Certificate & tapeworm check`,
+      category: 'Pet Travel Add-On',
+      urgent: true,
+    });
+  }
+
+  if (photoOn && care.photo.hasDrone) {
+    countdownItems.push({
+      id: 'cd_drone_caa',
+      leadDays: 14,
+      dueDate: addDaysISO(state.startDate, -14),
+      title: 'Register UK CAA Drone Operator ID & Flyer ID online (£11.13)',
+      category: 'Photo & Drone Add-On',
+      urgent: false,
+    });
+  }
+
+  const seenVenues = new Set();
+  state.days.forEach((day) => {
+    day.stops.forEach((stop) => {
+      const v = stop.venueId ? VENUES_BY_ID[stop.venueId] : null;
+      if (v && v.leadTimeDays >= 14 && !seenVenues.has(v.id)) {
+        seenVenues.add(v.id);
+        countdownItems.push({
+          id: `cd_${v.id}`,
+          leadDays: v.leadTimeDays,
+          dueDate: addDaysISO(day.date || state.startDate, -v.leadTimeDays),
+          title: `Reserve ${v.name} (Day ${day.dayNum})`,
+          category: v.category,
+          urgent: v.leadTimeDays >= 30,
+        });
+      }
+    });
+  });
+
+  countdownItems.sort((a, b) => b.leadDays - a.leadDays);
+  return { packingItems, countdownItems };
+};
+
+/**
+ * Local intelligent Research Q+A assistant aware of all v35 features & 6 Add-Ons.
+ */
+export const answerResearchQuestion = (query, state) => {
+  const q = String(query || '').toLowerCase();
+  const care = state.careAddOns || {};
+
+  if (
+    q.includes('delay') ||
+    q.includes('uk261') ||
+    q.includes('eu261') ||
+    q.includes('refund') ||
+    q.includes('cancel')
+  ) {
+    return 'Under UK261 / EU261, if your UK-bound or UK-departing flight arrives 3+ hours late for an airline-controllable reason, you may be owed £220–£520 per passenger—plus mandatory Duty of Care meals & hotel even for weather! Tap "Flight Delayed?" in the Co-Pilot button or Header to calculate your exact claim and ripple Day 1 automatically.';
+  }
+
+  if (
+    q.includes('drone') ||
+    q.includes('photo') ||
+    q.includes('camera') ||
+    q.includes('blue hour')
+  ) {
+    return 'In Scotland, drones require a UK CAA Operator ID + Flyer ID. Historic Environment Scotland strictly bans drone takeoffs on castle grounds (Edinburgh Castle, Urquhart, Holyrood Park), while open Highland glens like Old Man of Storr and Sligachan allow responsible Open Category flights >50m from hikers. Enable the Photography & Drone Add-On in Group to see per-stop shooting angles & drone status!';
+  }
+
+  if (
+    q.includes('ev') ||
+    q.includes('charg') ||
+    q.includes('electric') ||
+    q.includes('battery')
+  ) {
+    return 'Driving an EV in the Highlands is smooth when you pre-plan rapid hubs: Pitlochry (150kW) on the A9 to Inverness, Kyle of Lochalsh (150kW) before crossing the Skye Bridge, and Tyndrum Ionity/Tesla (350kW) on the Glencoe return leg. Turn on the EV Road-Trip Add-On in Group to view live leg battery usage & hotel EV charger badges!';
+  }
+
+  if (q.includes('dog') || q.includes('pet') || q.includes('vet')) {
+    return 'Scotland is wonderfully dog-friendly—most Highland pubs (like Seumas’ Bar & Scran & Scallie) and hotels (Kimpton Charlotte Square lets dogs stay free!) welcome pups. Keep dogs on short leads around Skye trails due to grazing sheep, and check the Offline Emergency Vault for 24/7 emergency vets per city.';
+  }
+
+  if (
+    q.includes('allerg') ||
+    q.includes('diet') ||
+    q.includes('gluten') ||
+    q.includes('chef')
+  ) {
+    return 'Edinburgh & Skye restaurants handle allergies exceptionally well (Dishoom even prints separate Vegan/GF/Dairy-Free menus). Open the Translated Chef Allergy Card from your Co-Pilot button or Group → Dietary Add-On to display a high-contrast allergen card in 5 languages!';
+  }
+
+  if (
+    q.includes('wheelchair') ||
+    q.includes('handicap') ||
+    q.includes('elderly') ||
+    q.includes('senior') ||
+    q.includes('mobility') ||
+    q.includes('accessible') ||
+    q.includes('stairs')
+  ) {
+    return `Scotland is very workable for accessible & senior travel: 1) Book free Airline & EDI Airport Special Assistance 48h prior; 2) Edinburgh Tram, National Museum of Scotland, Scottish National Gallery, Culloden Battlefield, and Armadale Museum on Skye are 100% step-free; 3) At Edinburgh Castle, use the free Castle Mobility Shuttle from the Esplanade up to Crown Square. ${
+      care.mobility?.enabled
+        ? 'Your Accessibility & Senior Add-On is active — check Terrain Badges on every stop card for 1-click step-free swaps!'
+        : 'Enable the Accessibility & Senior Mobility Add-On in Group for live Terrain Badges and 1-click accessible swaps.'
+    }`;
+  }
+
+  if (
+    q.includes('eta') ||
+    q.includes('passport') ||
+    q.includes('customs') ||
+    q.includes('visa')
+  ) {
+    return `Every international traveler needs an approved UK Electronic Travel Authorisation (ETA) before boarding. Apply via the official UK ETA app 3–4 weeks before ${formatDateShort(
+      state.startDate
+    )}. At EDI Arrivals, adults use eGates while families or Special Assistance travelers use the staffed lane immediately left of eGates.`;
+  }
+
+  if (
+    q.includes('drive') ||
+    q.includes('skye') ||
+    q.includes('car') ||
+    q.includes('passing')
+  ) {
+    return 'On Isle of Skye single-track roads, watch for diamond "Passing Place" signs: pull into a bay on your LEFT—or stop opposite one on your RIGHT (never cross onto the right shoulder). Let faster locals overtake from behind, and see the Cultural & Driving Etiquette Briefing on your Trip tab.';
+  }
+
+  if (
+    q.includes('tip') ||
+    q.includes('currency') ||
+    q.includes('pound') ||
+    q.includes('cash')
+  ) {
+    return 'Scotland is ~99% contactless tap-to-pay. Seated restaurant tipping is 10–12.5% discretionary—always check if a Service Charge is already on the bill, and always pay in GBP (£) on card terminals. Open the Pocket Tip & FX Calculator anytime from your Co-Pilot menu!';
+  }
+
+  if (
+    q.includes('point') ||
+    q.includes('hotel') ||
+    q.includes('fhr') ||
+    q.includes('lounge')
+  ) {
+    return 'Burning points at The Balmoral (62k pts vs. $465/nt) and Kinloch Lodge (45k pts vs. $390/nt) delivers strong 0.75–0.87¢/pt value while stacking Chase/Amex FHR perks. Your connected Priority Pass & Amex Platinum also unlock Plaza Premium (Gate 16) and Aspire Lounges at EDI!';
+  }
+
+  return `Great question for "${state.tripTitle}"! You have ${
+    state.days.length
+  } days starting ${formatDateShort(
+    state.startDate
+  )}. Try asking about UK261 flight delay rights, tipping & GBP currency, EV charging on Skye, drone laws, wheelchair accessibility, dog-friendly pubs, or restaurant booking windows!`;
+};

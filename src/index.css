@@ -1,0 +1,136 @@
+/* ============================================================================
+ * Roamly v35.2 — Base Typography & Night-Flight Dark Mode Theme
+ * File: src/index.css
+ * ============================================================================ */
+
+body {
+  margin: 0;
+  background-color: #faf8f4;
+  font-family: Inter, system-ui, -apple-system, sans-serif;
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+/* Night-Flight Dark Mode (activated via html.rp-dark) */
+html.rp-dark body,
+html.rp-dark .bg-\[\#FAF8F4\] {
+  background-color: #0d1614 !important;
+  color: #e7f0ec !important;
+}
+
+html.rp-dark .bg-white,
+html.rp-dark .bg-white\/95 {
+  background-color: #152320 !important;
+}
+
+html.rp-dark .bg-\[\#FAF8F4\]\/70,
+html.rp-dark .bg-\[\#FAF8F4\]\/60,
+html.rp-dark .bg-\[\#FAF8F4\]\/50 {
+  background-color: #1a2b27 !important;
+}
+
+html.rp-dark .border-\[\#E7E1D6\] {
+  border-color: #273d37 !important;
+}
+
+html.rp-dark .text-\[\#16322B\] {
+  color: #eaf3ef !important;
+}
+
+html.rp-dark .text-\[\#6B726E\] {
+  color: #9fb5ae !important;
+}
+
+html.rp-dark input,
+html.rp-dark select,
+html.rp-dark textarea {
+  background-color: #101c19 !important;
+  color: #eaf3ef !important;
+  border-color: #2e4841 !important;
+}
+
+/* Soft translucent tinted badges in Night-Flight Dark Mode */
+html.rp-dark .bg-emerald-50,
+html.rp-dark .bg-emerald-50\/70,
+html.rp-dark .bg-emerald-50\/50,
+html.rp-dark .bg-emerald-50\/40,
+html.rp-dark .bg-emerald-50\/30 {
+  background-color: rgba(16, 185, 129, 0.14) !important;
+  border-color: rgba(16, 185, 129, 0.35) !important;
+}
+
+html.rp-dark .bg-sky-50,
+html.rp-dark .bg-sky-50\/80,
+html.rp-dark .bg-sky-50\/40 {
+  background-color: rgba(14, 165, 233, 0.14) !important;
+  border-color: rgba(56, 189, 248, 0.35) !important;
+}
+
+html.rp-dark .bg-amber-50,
+html.rp-dark .bg-amber-50\/80,
+html.rp-dark .bg-amber-50\/70,
+html.rp-dark .bg-amber-50\/60,
+html.rp-dark .bg-amber-50\/50,
+html.rp-dark .bg-amber-50\/40 {
+  background-color: rgba(245, 158, 11, 0.14) !important;
+  border-color: rgba(245, 158, 11, 0.35) !important;
+}
+
+html.rp-dark .bg-rose-50,
+html.rp-dark .bg-rose-50\/70,
+html.rp-dark .bg-rose-50\/40,
+html.rp-dark .bg-\[\#FFF6F2\] {
+  background-color: rgba(244, 63, 94, 0.14) !important;
+  border-color: rgba(244, 63, 94, 0.35) !important;
+}
+
+html.rp-dark .bg-indigo-50\/60,
+html.rp-dark .bg-indigo-50\/70,
+html.rp-dark .bg-indigo-50\/40,
+html.rp-dark .bg-teal-50,
+html.rp-dark .bg-teal-50\/40,
+html.rp-dark .bg-orange-50,
+html.rp-dark .bg-orange-50\/70 {
+  background-color: rgba(99, 102, 241, 0.14) !important;
+  border-color: rgba(129, 140, 248, 0.35) !important;
+}
+
+html.rp-dark .text-emerald-900,
+html.rp-dark .text-emerald-950,
+html.rp-dark .text-emerald-800 {
+  color: #6ee7b7 !important;
+}
+
+html.rp-dark .text-sky-900,
+html.rp-dark .text-sky-950 {
+  color: #7dd3fc !important;
+}
+
+html.rp-dark .text-amber-900,
+html.rp-dark .text-amber-950,
+html.rp-dark .text-amber-800 {
+  color: #fcd34d !important;
+}
+
+html.rp-dark .text-rose-900,
+html.rp-dark .text-rose-950,
+html.rp-dark .text-rose-800,
+html.rp-dark .text-\[\#9A3D1C\] {
+  color: #fda4af !important;
+}
+
+html.rp-dark .text-indigo-900,
+html.rp-dark .text-indigo-950,
+html.rp-dark .text-teal-950 {
+  color: #a5b4fc !important;
+}
+
+/* Keep the Translated Chef Allergy Card crisp high-contrast white & red */
+html.rp-dark .rp-keep-light {
+  background-color: #ffffff !important;
+  color: #16322b !important;
+}
+
+/* Subtle dark-mode dim on bright street map tiles */
+html.rp-dark .leaflet-tile-pane {
+  filter: brightness(0.84) contrast(1.06);
+}
