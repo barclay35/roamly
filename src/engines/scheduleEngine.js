@@ -1,6 +1,7 @@
 // ============================================================================
-// Roamly v35 — Scheduling, Transit Gaps, Guardrails, Domino, Rain,
-// Accessible Swaps, 6-Add-On Smart Discovery, Dynamic Packing & Research Q+A
+// Roamly v35.4 — Scheduling, Transit Gaps, Guardrails, Domino, Rain,
+// AI Trip Loop & Daily Stop Route Optimizers, Accessible Swaps, 6-Add-On
+// Smart Discovery, Dynamic Packing & Research Q+A
 // File: src/engines/scheduleEngine.js
 // ============================================================================
 
@@ -35,9 +36,9 @@ export const evaluateGuardrails = (stop, venue, dayDate, tripStartDate) => {
   if (typeof venue.openMins === 'number' && start < venue.openMins) {
     warnings.push({
       type: 'hours',
-      text: `Opens at ${formatTime12(
-        fromMins(venue.openMins)
-      )} (scheduled ${formatTime12(stop.startTime)})`,
+      text: `Opens at ${formatTime12(fromMins(venue.openMins))} (scheduled ${formatTime12(
+        stop.startTime
+      )})`,
       fixTime: fromMins(venue.openMins),
     });
   }
@@ -45,22 +46,15 @@ export const evaluateGuardrails = (stop, venue, dayDate, tripStartDate) => {
   if (typeof venue.lastEntryMins === 'number' && start > venue.lastEntryMins) {
     warnings.push({
       type: 'hours',
-      text: `Past last admission (${formatTime12(
-        fromMins(venue.lastEntryMins)
-      )})`,
-      fixTime: fromMins(
-        Math.max(venue.openMins || 540, venue.lastEntryMins - 60)
-      ),
+      text: `Past last admission (${formatTime12(fromMins(venue.lastEntryMins))})`,
+      fixTime: fromMins(Math.max(venue.openMins || 540, venue.lastEntryMins - 60)),
     });
   } else if (typeof venue.closeMins === 'number' && end > venue.closeMins) {
     warnings.push({
       type: 'hours',
       text: `Closes at ${formatTime12(fromMins(venue.closeMins))}`,
       fixTime: fromMins(
-        Math.max(
-          venue.openMins || 540,
-          venue.closeMins - (stop.durationMins || 60)
-        )
+        Math.max(venue.openMins || 540, venue.closeMins - (stop.durationMins || 60))
       ),
     });
   }
@@ -80,16 +74,10 @@ export const evaluateGuardrails = (stop, venue, dayDate, tripStartDate) => {
  * Finds the best unused Step-Free / Accessible alternative in the same city for a stop.
  */
 export const findAccessibleAlternative = (day, currentVenueId) => {
-  const usedIds = new Set(
-    (day.stops || []).map((s) => s.venueId).filter(Boolean)
-  );
+  const usedIds = new Set((day.stops || []).map((s) => s.venueId).filter(Boolean));
   const cur = VENUES_BY_ID[currentVenueId];
   const candidates = VENUES.filter(
-    (v) =>
-      v.city === day.city &&
-      v.stepFree &&
-      v.id !== currentVenueId &&
-      !usedIds.has(v.id)
+    (v) => v.city === day.city && v.stepFree && v.id !== currentVenueId && !usedIds.has(v.id)
   );
   return (
     candidates.find((v) => cur && v.category === cur.category) ||
@@ -107,16 +95,11 @@ export const getStopLocationMeta = (stop, day, state) => {
     const v = VENUES_BY_ID[stop.venueId];
     return {
       query: `${v.name}, ${v.city}, Scotland`,
-      coords:
-        LOCATION_COORDS[v.id] ||
-        LOCATION_COORDS[v.city] ||
-        LOCATION_COORDS.Edinburgh,
+      coords: LOCATION_COORDS[v.id] || LOCATION_COORDS[v.city] || LOCATION_COORDS.Edinburgh,
     };
   }
   if (stop.anchor === 'arrival') {
-    const hub =
-      TRANSPORT_HUBS.find((h) => h.id === state.arrivalHub.hubId) ||
-      TRANSPORT_HUBS[0];
+    const hub = TRANSPORT_HUBS.find((h) => h.id === state.arrivalHub.hubId) || TRANSPORT_HUBS[0];
     return {
       query: `${hub.name}, ${hub.city}`,
       coords: LOCATION_COORDS[hub.id] || LOCATION_COORDS.edi,
@@ -124,8 +107,7 @@ export const getStopLocationMeta = (stop, day, state) => {
   }
   if (stop.anchor === 'departure') {
     const hub =
-      TRANSPORT_HUBS.find((h) => h.id === state.departureHub.hubId) ||
-      TRANSPORT_HUBS[0];
+      TRANSPORT_HUBS.find((h) => h.id === state.departureHub.hubId) || TRANSPORT_HUBS[0];
     return {
       query: `${hub.name}, ${hub.city}`,
       coords: LOCATION_COORDS[hub.id] || LOCATION_COORDS.edi,
@@ -137,15 +119,11 @@ export const getStopLocationMeta = (stop, day, state) => {
     stop.anchor === 'nap' ||
     stop.anchor === 'rest'
   ) {
-    const cityObj =
-      state.cities.find((c) => c.id === day.cityId) || state.cities[0];
+    const cityObj = state.cities.find((c) => c.id === day.cityId) || state.cities[0];
     const hotel = HOTELS_BY_ID[cityObj?.hotelId] || HOTELS[0];
     return {
       query: `${hotel.name}, ${hotel.city}`,
-      coords:
-        LOCATION_COORDS[hotel.id] ||
-        LOCATION_COORDS[day.city] ||
-        LOCATION_COORDS.Edinburgh,
+      coords: LOCATION_COORDS[hotel.id] || LOCATION_COORDS[day.city] || LOCATION_COORDS.Edinburgh,
     };
   }
   return {
@@ -219,23 +197,413 @@ export const computeInterStopTransit = (stopA, stopB, day, state) => {
     distanceMiles: routeMiles,
     label:
       mode === 'walk'
-        ? `${mins} min ${
-            mobilityOn ? 'gentle walk' : 'walk'
-          } · ${routeMiles} mi`
-        : `${mins} min ${
-            mobilityOn ? 'car / taxi' : 'drive'
-          } · ${routeMiles} mi`,
+        ? `${mins} min ${mobilityOn ? 'gentle walk' : 'walk'} · ${routeMiles} mi`
+        : `${mins} min ${mobilityOn ? 'car / taxi' : 'drive'} · ${routeMiles} mi`,
     availableMins,
     isImpossible,
-    recommendedStartTime: fromMins(
-      Math.min(22 * 60 + 45, recommendedStartMins)
-    ),
+    recommendedStartTime: fromMins(Math.min(22 * 60 + 45, recommendedStartMins)),
     mapsUrl: `https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(
       locA.query
     )}&destination=${encodeURIComponent(locB.query)}&travelmode=${
       mode === 'walk' ? 'walking' : 'driving'
     }`,
     showUber: mode === 'drive' || mobilityOn || routeMiles >= 0.9,
+  };
+};
+
+// ============================================================================
+// NEW v35.4: AI ROUTE OPTIMIZER #1 — MULTI-CITY TRIP LOOP OPTIMIZER
+// Finds the shortest geographic loop from Arrival Hub -> Cities -> Departure Hub
+// ============================================================================
+const getCityCoord = (cityObj) => {
+  const key = cityObj?.city || cityObj?.name;
+  return (
+    LOCATION_COORDS[key] ||
+    LOCATION_COORDS[cityObj?.hotelId] ||
+    LOCATION_COORDS.Edinburgh
+  );
+};
+
+const computeTripLoopMiles = (overnightCities, startCoord, endCoord) => {
+  if (!overnightCities.length) return 0;
+  let total = 0;
+  let prev = startCoord;
+  overnightCities.forEach((c) => {
+    const pt = getCityCoord(c);
+    total += haversineMiles(prev, pt) * 1.28; // realistic Highland road factor
+    prev = pt;
+  });
+  total += haversineMiles(prev, endCoord) * 1.28;
+  return Math.round(total);
+};
+
+const buildPermutations = (arr) => {
+  if (arr.length <= 1) return [arr];
+  const out = [];
+  for (let i = 0; i < arr.length; i += 1) {
+    const rest = [...arr.slice(0, i), ...arr.slice(i + 1)];
+    buildPermutations(rest).forEach((perm) => out.push([arr[i], ...perm]));
+  }
+  return out;
+};
+
+export const optimizeTripRouteOrder = (state) => {
+  const allCities = state.cities || [];
+  const overnight = allCities.filter((c) => (Number(c.nights) || 0) > 0);
+  const finales = allCities.filter((c) => (Number(c.nights) || 0) === 0);
+
+  const arrCoord =
+    LOCATION_COORDS[state.arrivalHub?.hubId] || LOCATION_COORDS.edi;
+  const depCoord =
+    LOCATION_COORDS[state.departureHub?.hubId] || LOCATION_COORDS.edi;
+
+  const beforeMiles = computeTripLoopMiles(overnight, arrCoord, depCoord);
+
+  if (overnight.length <= 2) {
+    return {
+      nextCities: allCities,
+      nextDays: state.days,
+      beforeMiles,
+      afterMiles: beforeMiles,
+      savedMiles: 0,
+      savedMins: 0,
+      changed: false,
+      routeNames: overnight.map((c) => c.city || c.name),
+    };
+  }
+
+  // Keep Day-1 arrival city anchored first if it matches the arrival hub city
+  const arrHub = TRANSPORT_HUBS.find((h) => h.id === state.arrivalHub?.hubId);
+  const firstMatchesArrival =
+    arrHub &&
+    (overnight[0].city || overnight[0].name).toLowerCase() ===
+      arrHub.city.toLowerCase();
+
+  let bestOrder = [...overnight];
+  let bestMiles = beforeMiles;
+
+  const evalPool = (fixedPrefix, freeCities) => {
+    if (freeCities.length <= 7) {
+      // Exact shortest-path search across all permutations
+      const perms = buildPermutations(freeCities);
+      perms.forEach((p) => {
+        const candidate = [...fixedPrefix, ...p];
+        const dist = computeTripLoopMiles(candidate, arrCoord, depCoord);
+        if (dist < bestMiles) {
+          bestMiles = dist;
+          bestOrder = candidate;
+        }
+      });
+    } else {
+      // Nearest-neighbor fallback for very large trips
+      const remaining = [...freeCities];
+      const built = [...fixedPrefix];
+      let curCoord = built.length
+        ? getCityCoord(built[built.length - 1])
+        : arrCoord;
+      while (remaining.length) {
+        let bestIdx = 0;
+        let minD = Infinity;
+        remaining.forEach((c, idx) => {
+          const d = haversineMiles(curCoord, getCityCoord(c));
+          if (d < minD) {
+            minD = d;
+            bestIdx = idx;
+          }
+        });
+        const [picked] = remaining.splice(bestIdx, 1);
+        built.push(picked);
+        curCoord = getCityCoord(picked);
+      }
+      const dist = computeTripLoopMiles(built, arrCoord, depCoord);
+      if (dist < bestMiles) {
+        bestMiles = dist;
+        bestOrder = built;
+      }
+    }
+  };
+
+  if (firstMatchesArrival) {
+    evalPool([overnight[0]], overnight.slice(1));
+  } else {
+    evalPool([], overnight);
+  }
+
+  const nextCities = [...bestOrder, ...finales];
+  const orderChanged = nextCities.some((c, i) => c.id !== allCities[i]?.id);
+
+  // Reorder days to match the optimized city sequence & recalibrate dates
+  const orderedDays = [];
+  nextCities.forEach((c) => {
+    (state.days || []).forEach((d) => {
+      if (d.cityId === c.id) orderedDays.push(d);
+    });
+  });
+  (state.days || []).forEach((d) => {
+    if (!orderedDays.some((od) => od.id === d.id)) orderedDays.push(d);
+  });
+
+  const nextDays = orderedDays.map((d, idx) => ({
+    ...d,
+    dayNum: idx + 1,
+    date: addDaysISO(state.startDate, idx),
+  }));
+
+  const savedMiles = Math.max(0, beforeMiles - bestMiles);
+  const savedMins = Math.round((savedMiles / 42) * 60);
+
+  return {
+    nextCities,
+    nextDays,
+    beforeMiles,
+    afterMiles: bestMiles,
+    savedMiles,
+    savedMins,
+    changed: orderChanged && savedMiles > 0,
+    routeNames: bestOrder.map((c) => c.city || c.name),
+  };
+};
+
+// ============================================================================
+// NEW v35.4: AI ROUTE OPTIMIZER #2 — DAILY ITINERARY STOP OPTIMIZER
+// Eliminates spatial backtracking, fixes opening-hour conflicts & tight transit
+// gaps while protecting Anchors (Arrival/Departure/Nap/Rest) & Evening Dinners
+// ============================================================================
+const measureDayRouteMetrics = (stops, day, state) => {
+  const active = sortByStartMins((stops || []).filter((s) => !s.skipped));
+  let totalMiles = 0;
+  let totalTransitMins = 0;
+  let conflicts = 0;
+
+  for (let i = 0; i < active.length; i += 1) {
+    const s = active[i];
+    const v = s.venueId ? VENUES_BY_ID[s.venueId] : null;
+    const guards = evaluateGuardrails(s, v, day.date, state.startDate);
+    if (guards.some((g) => g.type === 'hours')) conflicts += 1;
+
+    if (i < active.length - 1) {
+      const tr = computeInterStopTransit(s, active[i + 1], day, state);
+      if (tr) {
+        totalMiles += tr.distanceMiles || 0;
+        totalTransitMins += tr.mins || 0;
+        if (tr.isImpossible) conflicts += 1;
+      }
+    }
+  }
+
+  return {
+    totalMiles: Number(totalMiles.toFixed(1)),
+    totalTransitMins,
+    conflicts,
+  };
+};
+
+export const optimizeDayRoute = (day, state) => {
+  const originalStops = sortByStartMins(day.stops || []);
+  const before = measureDayRouteMetrics(originalStops, day, state);
+
+  const skippedStops = originalStops.filter((s) => s.skipped);
+  const activeStops = originalStops.filter((s) => !s.skipped);
+
+  // Separate fixed blocks (anchors + evening dinners >= 5:30 PM) from flexible daytime stops
+  const isEveningDinner = (s) => {
+    const v = s.venueId ? VENUES_BY_ID[s.venueId] : null;
+    return !s.anchor && v?.category === 'Dining' && toMins(s.startTime) >= 17 * 60 + 30;
+  };
+
+  const fixedStops = sortByStartMins(
+    activeStops.filter((s) => Boolean(s.anchor) || isEveningDinner(s))
+  );
+  const flexStops = activeStops.filter((s) => !s.anchor && !isEveningDinner(s));
+
+  if (flexStops.length === 0) {
+    return {
+      nextStops: originalStops,
+      beforeMiles: before.totalMiles,
+      afterMiles: before.totalMiles,
+      savedMiles: 0,
+      savedMins: 0,
+      fixedConflictsCount: 0,
+      changed: false,
+    };
+  }
+
+  // Starting origin: Day's base hotel (or first morning anchor if present)
+  const cityObj = (state.cities || []).find((c) => c.id === day.cityId);
+  const baseHotel = HOTELS_BY_ID[cityObj?.hotelId];
+  let startOriginCoord =
+    (baseHotel && LOCATION_COORDS[baseHotel.id]) ||
+    LOCATION_COORDS[day.city] ||
+    LOCATION_COORDS.Edinburgh;
+
+  const morningAnchor = fixedStops.find(
+    (s) => s.anchor === 'luggage' || s.anchor === 'arrival'
+  );
+  if (morningAnchor) {
+    startOriginCoord = getStopLocationMeta(morningAnchor, day, state).coords;
+  }
+
+  // Nearest-neighbor geographic ordering (plus lunch preference near midday)
+  const pool = [...flexStops];
+  const orderedFlex = [];
+  let curCoord = startOriginCoord;
+
+  // Pick optimal spatial route (exact permutation if <= 6 flex stops for mathematically shortest path!)
+  const calcFlexPathMiles = (seq) => {
+    let dist = 0;
+    let prev = startOriginCoord;
+    seq.forEach((s) => {
+      const pt = getStopLocationMeta(s, day, state).coords;
+      dist += haversineMiles(prev, pt);
+      prev = pt;
+    });
+    // Factor distance to evening dinner or departure anchor if present
+    const endFixed = fixedStops[fixedStops.length - 1];
+    if (endFixed) {
+      dist += haversineMiles(prev, getStopLocationMeta(endFixed, day, state).coords) * 0.5;
+    }
+    return dist;
+  };
+
+  if (pool.length <= 6) {
+    let bestSeq = [...pool];
+    let bestDist = Infinity;
+    const perms = buildPermutations(pool);
+    perms.forEach((seq) => {
+      // Gently discourage scheduling Lunch dining as the very first stop if non-dining exists
+      const firstVenue = seq[0]?.venueId ? VENUES_BY_ID[seq[0].venueId] : null;
+      const lunchPenalty =
+        seq.length >= 2 &&
+        firstVenue?.category === 'Dining' &&
+        !firstVenue.tags?.includes('Coffee')
+          ? 0.45
+          : 0;
+      const d = calcFlexPathMiles(seq) + lunchPenalty;
+      if (d < bestDist) {
+        bestDist = d;
+        bestSeq = seq;
+      }
+    });
+    orderedFlex.push(...bestSeq);
+  } else {
+    while (pool.length) {
+      let bestIdx = 0;
+      let bestD = Infinity;
+      pool.forEach((s, idx) => {
+        const pt = getStopLocationMeta(s, day, state).coords;
+        const d = haversineMiles(curCoord, pt);
+        if (d < bestD) {
+          bestD = d;
+          bestIdx = idx;
+        }
+      });
+      const [picked] = pool.splice(bestIdx, 1);
+      orderedFlex.push(picked);
+      curCoord = getStopLocationMeta(picked, day, state).coords;
+    }
+  }
+
+  // Assign realistic, conflict-free start times respecting fixed anchors, opening hours & transit
+  const earliestFlexOrig = Math.min(...flexStops.map((s) => toMins(s.startTime)));
+  let cursor = Math.max(9 * 60, Math.min(10 * 60 + 30, earliestFlexOrig));
+
+  // If there's an arrival/luggage anchor early, start right after it
+  const earlyAnchors = fixedStops.filter(
+    (s) => s.anchor === 'arrival' || s.anchor === 'luggage'
+  );
+  if (earlyAnchors.length > 0) {
+    const lastEarly = earlyAnchors[earlyAnchors.length - 1];
+    cursor = Math.max(
+      cursor,
+      toMins(lastEarly.startTime) + (lastEarly.durationMins || 30) + 15
+    );
+  }
+
+  const blockingFixed = fixedStops.filter(
+    (s) => s.anchor === 'nap' || s.anchor === 'rest' || s.anchor === 'checkin' || s.anchor === 'departure'
+  );
+
+  const scheduledFlex = [];
+  let prevPlaced = earlyAnchors[earlyAnchors.length - 1] || null;
+
+  orderedFlex.forEach((stop) => {
+    const venue = stop.venueId ? VENUES_BY_ID[stop.venueId] : null;
+    const dur = stop.durationMins || venue?.durationMins || 75;
+
+    // Add realistic inter-stop transit buffer from previous placed stop
+    if (prevPlaced) {
+      const tr = computeInterStopTransit(
+        { ...prevPlaced, startTime: prevPlaced.startTime },
+        { ...stop, startTime: fromMins(cursor) },
+        day,
+        state
+      );
+      if (tr) {
+        const prevEnd = toMins(prevPlaced.startTime) + (prevPlaced.durationMins || 60);
+        cursor = Math.max(cursor, prevEnd + tr.mins + 10);
+      }
+    }
+
+    // Respect venue opening hours
+    if (typeof venue?.openMins === 'number' && cursor < venue.openMins) {
+      cursor = venue.openMins;
+    }
+
+    // Round up neatly to nearest 5 minutes
+    cursor = Math.ceil(cursor / 5) * 5;
+
+    // Step cleanly around any pinned Nap, Rest, or Check-In window
+    for (let pass = 0; pass < 3; pass += 1) {
+      const collision = blockingFixed.find((blk) => {
+        if (blk.anchor === 'departure') return false;
+        const bStart = toMins(blk.startTime);
+        const bEnd = bStart + (blk.durationMins || 60);
+        return cursor < bEnd && cursor + dur > bStart;
+      });
+      if (collision) {
+        cursor =
+          Math.ceil(
+            (toMins(collision.startTime) + (collision.durationMins || 60) + 15) / 5
+          ) * 5;
+      } else {
+        break;
+      }
+    }
+
+    // Cap before departure check-in if on departure day
+    const depAnchor = blockingFixed.find((b) => b.anchor === 'departure');
+    if (depAnchor) {
+      const depStart = toMins(depAnchor.startTime);
+      if (cursor + dur > depStart - 15) {
+        cursor = Math.max(9 * 60, depStart - dur - 20);
+      }
+    }
+
+    const placed = { ...stop, startTime: fromMins(cursor) };
+    scheduledFlex.push(placed);
+    prevPlaced = placed;
+    cursor += dur + 15;
+  });
+
+  const nextStops = sortByStartMins([...fixedStops, ...scheduledFlex, ...skippedStops]);
+  const after = measureDayRouteMetrics(nextStops, day, state);
+
+  const savedMiles = Number(Math.max(0, before.totalMiles - after.totalMiles).toFixed(1));
+  const savedMins = Math.max(0, before.totalTransitMins - after.totalTransitMins);
+  const fixedConflictsCount = Math.max(0, before.conflicts - after.conflicts);
+  const changed = nextStops.some(
+    (s, i) =>
+      s.id !== originalStops[i]?.id || s.startTime !== originalStops[i]?.startTime
+  );
+
+  return {
+    nextStops,
+    beforeMiles: before.totalMiles,
+    afterMiles: after.totalMiles,
+    savedMiles,
+    savedMins,
+    fixedConflictsCount,
+    changed,
   };
 };
 
@@ -248,17 +616,11 @@ export const computeDominoRipple = (day, fromStopIndex, deltaMins) => {
   let shiftedCount = 0;
 
   const departureAnchor = sorted.find((s) => s.anchor === 'departure');
-  const restAnchor = sorted.find(
-    (s) => s.anchor === 'nap' || s.anchor === 'rest'
-  );
+  const restAnchor = sorted.find((s) => s.anchor === 'nap' || s.anchor === 'rest');
 
   const nextStops = sorted.map((stop, idx) => {
     if (idx < fromStopIndex || stop.skipped) return stop;
-    if (
-      stop.anchor === 'departure' ||
-      stop.anchor === 'nap' ||
-      stop.anchor === 'rest'
-    ) {
+    if (stop.anchor === 'departure' || stop.anchor === 'nap' || stop.anchor === 'rest') {
       return stop;
     }
 
@@ -277,9 +639,7 @@ export const computeDominoRipple = (day, fromStopIndex, deltaMins) => {
           stopId: stop.id,
           message: `"${stopName}" now runs until ${formatTime12(
             fromMins(newEnd)
-          )}, colliding with your ${formatTime12(
-            departureAnchor.startTime
-          )} Departure Check-In.`,
+          )}, colliding with your ${formatTime12(departureAnchor.startTime)} Departure Check-In.`,
           action: 'trim_for_departure',
         });
       }
@@ -304,9 +664,7 @@ export const computeDominoRipple = (day, fromStopIndex, deltaMins) => {
       risks.push({
         severity: 'medium',
         stopId: stop.id,
-        message: `"${stopName}" would end past ${formatTime12(
-          fromMins(venue.closeMins)
-        )} closing.`,
+        message: `"${stopName}" would end past ${formatTime12(fromMins(venue.closeMins))} closing.`,
         action: 'shorten_stop',
       });
     }
@@ -323,11 +681,7 @@ export const computeDominoRipple = (day, fromStopIndex, deltaMins) => {
 export const buildRainSafeDay = (day) => {
   const usedIds = new Set(day.stops.map((s) => s.venueId).filter(Boolean));
   const indoorPool = VENUES.filter(
-    (v) =>
-      v.city === day.city &&
-      v.indoor &&
-      v.category !== 'Dining' &&
-      !usedIds.has(v.id)
+    (v) => v.city === day.city && v.indoor && v.category !== 'Dining' && !usedIds.has(v.id)
   );
 
   let poolIdx = 0;
@@ -359,12 +713,10 @@ export const buildRainSafeDay = (day) => {
  * 1-Click Day-1 Jet-Lag Gentle Plan tailored to active Care Add-Ons.
  */
 export const buildJetLagDay1 = (day, arrivalHub, hotel, careAddOns = {}) => {
-  const hub =
-    TRANSPORT_HUBS.find((h) => h.id === arrivalHub.hubId) || TRANSPORT_HUBS[0];
+  const hub = TRANSPORT_HUBS.find((h) => h.id === arrivalHub.hubId) || TRANSPORT_HUBS[0];
   const landMins = toMins(arrivalHub.landingTime || '08:15');
   const arrivalDur =
-    (Number(arrivalHub.customsMins) || 45) +
-    (Number(arrivalHub.transferMins) || 30);
+    (Number(arrivalHub.customsMins) || 45) + (Number(arrivalHub.transferMins) || 30);
   const luggageStart = fromMins(landMins + arrivalDur + 10);
   const coffeeStart = fromMins(landMins + arrivalDur + 45);
   const gentleWalkStart = fromMins(landMins + arrivalDur + 105);
@@ -382,23 +734,17 @@ export const buildJetLagDay1 = (day, arrivalHub, hotel, careAddOns = {}) => {
     extraCheckInNotes.push(`confirm crib setup for ${careAddOns.infant.name}`);
   }
   if (careAddOns?.mobility?.enabled) {
-    extraCheckInNotes.push(
-      'confirm step-free room & bell-desk luggage delivery'
-    );
+    extraCheckInNotes.push('confirm step-free room & bell-desk luggage delivery');
   }
   if (careAddOns?.pet?.enabled) {
-    extraCheckInNotes.push(
-      `set up pet bed & water bowl for ${careAddOns.pet.petName}`
-    );
+    extraCheckInNotes.push(`set up pet bed & water bowl for ${careAddOns.pet.petName}`);
   }
 
   const gentleStops = [
     {
       id: 's_arr',
       anchor: 'arrival',
-      title: `Arrive ${hub.name} (${hub.code}) · ${
-        arrivalHub.carrierRef || 'Inbound'
-      }`,
+      title: `Arrive ${hub.name} (${hub.code}) · ${arrivalHub.carrierRef || 'Inbound'}`,
       startTime: arrivalHub.landingTime || '08:15',
       durationMins: arrivalDur,
       costUSD: 0,
@@ -411,28 +757,11 @@ export const buildJetLagDay1 = (day, arrivalHub, hotel, careAddOns = {}) => {
       startTime: luggageStart,
       durationMins: 25,
       costUSD: 0,
-      note: `Store luggage ahead of ${formatTime12(
-        checkInTime
-      )} room check-in.`,
+      note: `Store luggage ahead of ${formatTime12(checkInTime)} room check-in.`,
     },
-    {
-      id: 's_jl_coffee',
-      venueId: 'ed_cairngorm',
-      startTime: coffeeStart,
-      durationMins: 45,
-    },
-    {
-      id: 's_jl_gallery',
-      venueId: 'ed_gallery',
-      startTime: gentleWalkStart,
-      durationMins: 75,
-    },
-    {
-      id: 's_jl_lunch',
-      venueId: 'ed_dishoom',
-      startTime: lunchStart,
-      durationMins: 75,
-    },
+    { id: 's_jl_coffee', venueId: 'ed_cairngorm', startTime: coffeeStart, durationMins: 45 },
+    { id: 's_jl_gallery', venueId: 'ed_gallery', startTime: gentleWalkStart, durationMins: 75 },
+    { id: 's_jl_lunch', venueId: 'ed_dishoom', startTime: lunchStart, durationMins: 75 },
     {
       id: 's_chk',
       anchor: 'checkin',
@@ -445,12 +774,7 @@ export const buildJetLagDay1 = (day, arrivalHub, hotel, careAddOns = {}) => {
           ? `Unpack, ${extraCheckInNotes.join(' & ')}, and rest before dinner.`
           : 'Unpack, shower, and rest before an easy evening dinner.',
     },
-    {
-      id: 's_jl_dinner',
-      venueId: 'ed_witchery',
-      startTime: '18:30',
-      durationMins: 105,
-    },
+    { id: 's_jl_dinner', venueId: 'ed_witchery', startTime: '18:30', durationMins: 105 },
   ];
 
   return sortByStartMins(gentleStops);
@@ -473,10 +797,7 @@ export const buildDaySuggestions = (day, travelers, careAddOns = {}) => {
     const endA = toMins(sorted[i].startTime) + (sorted[i].durationMins || 60);
     const startB = toMins(sorted[i + 1].startTime);
     if (startB - endA >= 65) {
-      gaps.push({
-        start: fromMins(endA + 15),
-        durationMins: startB - endA - 20,
-      });
+      gaps.push({ start: fromMins(endA + 15), durationMins: startB - endA - 20 });
     }
   }
 
@@ -497,15 +818,11 @@ export const buildDaySuggestions = (day, travelers, careAddOns = {}) => {
   );
   const isRainy = day.weather.rainChance >= 50;
 
-  const suggestions = VENUES.filter(
-    (v) => v.city === day.city && !usedIds.has(v.id)
-  ).map((v) => {
+  const suggestions = VENUES.filter((v) => v.city === day.city && !usedIds.has(v.id)).map((v) => {
     const extra = VENUE_EXTRA_META[v.id] || {};
     let score = 68;
     const reasons = [];
-    const matchedInterests = (v.tags || []).filter((t) =>
-      groupInterests.has(t)
-    );
+    const matchedInterests = (v.tags || []).filter((t) => groupInterests.has(t));
 
     if (matchedInterests.length > 0) {
       score += matchedInterests.length * 7;
@@ -613,8 +930,7 @@ export const buildSmartPackingAndCountdown = (state) => {
     {
       id: 'pk_esim',
       cat: 'Docs & Tech',
-      label:
-        'Activate UK eSIM (Airalo / Holafly) + Offline Emergency HTML Sheet',
+      label: 'Activate UK eSIM (Airalo / Holafly) + Offline Emergency HTML Sheet',
       reason: 'Highlands cell dead zones',
     },
     {
@@ -666,15 +982,13 @@ export const buildSmartPackingAndCountdown = (state) => {
     });
   }
 
-  // Add-On 1: Accessibility & Senior Mobility
   if (mobilityOn) {
     const mobLabel = care.mobility.label || 'Mobility Care';
     packingItems.push(
       {
         id: 'pk_mob_meds',
         cat: `${mobLabel} Add-On`,
-        label:
-          'Carry-on prescription meds (original bottles) + physician summary',
+        label: 'Carry-on prescription meds (original bottles) + physician summary',
         reason: 'Never pack critical meds in checked bags',
       },
       {
@@ -688,14 +1002,12 @@ export const buildSmartPackingAndCountdown = (state) => {
       {
         id: 'pk_mob_badge',
         cat: `${mobLabel} Add-On`,
-        label:
-          'Disabled Parking Placard / Blue Badge + travel insurance hotline',
+        label: 'Disabled Parking Placard / Blue Badge + travel insurance hotline',
         reason: 'Priority UK accessible parking bays',
       }
     );
   }
 
-  // Add-On 2: Infant & Toddler
   if (infantOn) {
     const babyName = care.infant.name || 'Baby';
     packingItems.push(
@@ -720,28 +1032,24 @@ export const buildSmartPackingAndCountdown = (state) => {
     );
   }
 
-  // Add-On 3: Pet / Dog-Friendly
   if (petOn) {
     const pName = care.pet.petName || 'Pet';
     packingItems.push(
       {
         id: 'pk_pet_docs',
         cat: `Pet Travel Add-On (${pName})`,
-        label:
-          'Pet microchip certificate, rabies vaccination & UK Animal Health Certificate',
+        label: 'Pet microchip certificate, rabies vaccination & UK Animal Health Certificate',
         reason: 'UK border & hotel check-in',
       },
       {
         id: 'pk_pet_lead',
         cat: `Pet Travel Add-On (${pName})`,
-        label:
-          'Short non-retractable lead (mandatory near Highland sheep), collapsible bowl & towel',
+        label: 'Short non-retractable lead (mandatory near Highland sheep), collapsible bowl & towel',
         reason: 'Skye trails & dog-friendly pubs',
       }
     );
   }
 
-  // Add-On 4: Dietary & Chef Allergy Card
   if (dietaryOn) {
     packingItems.push(
       {
@@ -753,48 +1061,41 @@ export const buildSmartPackingAndCountdown = (state) => {
       {
         id: 'pk_diet_card',
         cat: 'Dietary & Allergy Add-On',
-        label:
-          'Save offline screenshot of Roamly Translated Chef Allergy Card',
+        label: 'Save offline screenshot of Roamly Translated Chef Allergy Card',
         reason: 'Zero-signal Highland dining',
       }
     );
   }
 
-  // Add-On 5: EV Road-Trip
   if (evOn) {
     packingItems.push(
       {
         id: 'pk_ev_apps',
         cat: 'EV Road-Trip Add-On',
-        label:
-          'Install ChargePlace Scotland, Ionity & Electroverse RFID card before departure',
+        label: 'Install ChargePlace Scotland, Ionity & Electroverse RFID card before departure',
         reason: 'Highlands & Skye rapid chargers',
       },
       {
         id: 'pk_ev_cable',
         cat: 'EV Road-Trip Add-On',
-        label:
-          'Verify Type 2 destination cable is inside rental EV trunk at EDI pickup',
+        label: 'Verify Type 2 destination cable is inside rental EV trunk at EDI pickup',
         reason: 'Overnight hotel charging on Skye',
       }
     );
   }
 
-  // Add-On 6: Photography & Drone
   if (photoOn) {
     packingItems.push(
       {
         id: 'pk_photo_kit',
         cat: 'Photography & Drone Add-On',
-        label:
-          'Rain sleeve for camera, microfiber cloths, ND filter & travel tripod',
+        label: 'Rain sleeve for camera, microfiber cloths, ND filter & travel tripod',
         reason: 'Highland showers & Fairy Pools waterfalls',
       },
       {
         id: 'pk_photo_drone',
         cat: 'Photography & Drone Add-On',
-        label:
-          'UK CAA Operator ID sticker + Flyer ID PDF & spare LiPo fire-safe battery bag',
+        label: 'UK CAA Operator ID sticker + Flyer ID PDF & spare LiPo fire-safe battery bag',
         reason: 'UK drone compliance & airport security',
       }
     );
@@ -809,7 +1110,6 @@ export const buildSmartPackingAndCountdown = (state) => {
     });
   });
 
-  // Pre-Trip Booking Countdown
   const countdownItems = [
     {
       id: 'cd_eta',
@@ -841,8 +1141,7 @@ export const buildSmartPackingAndCountdown = (state) => {
         id: 'cd_mob_hotel',
         leadDays: 30,
         dueDate: addDaysISO(state.startDate, -30),
-        title:
-          'Confirm step-free ground-floor / lift rooms & roll-in showers with hotels',
+        title: 'Confirm step-free ground-floor / lift rooms & roll-in showers with hotels',
         category: 'Accessibility Add-On',
         urgent: true,
       },
@@ -850,8 +1149,7 @@ export const buildSmartPackingAndCountdown = (state) => {
         id: 'cd_mob_airport',
         leadDays: 7,
         dueDate: addDaysISO(state.startDate, -7),
-        title:
-          'Pre-book Airline & EDI Airport Special Assistance (minimum 48h prior)',
+        title: 'Pre-book Airline & EDI Airport Special Assistance (minimum 48h prior)',
         category: 'Accessibility Add-On',
         urgent: true,
       }
@@ -903,37 +1201,21 @@ export const buildSmartPackingAndCountdown = (state) => {
 };
 
 /**
- * Local intelligent Research Q+A assistant aware of all v35 features & 6 Add-Ons.
+ * Local intelligent Research Q+A assistant aware of all Roamly features & 6 Add-Ons.
  */
 export const answerResearchQuestion = (query, state) => {
   const q = String(query || '').toLowerCase();
   const care = state.careAddOns || {};
 
-  if (
-    q.includes('delay') ||
-    q.includes('uk261') ||
-    q.includes('eu261') ||
-    q.includes('refund') ||
-    q.includes('cancel')
-  ) {
-    return 'Under UK261 / EU261, if your UK-bound or UK-departing flight arrives 3+ hours late for an airline-controllable reason, you may be owed £220–£520 per passenger—plus mandatory Duty of Care meals & hotel even for weather! Tap "Flight Delayed?" in the Co-Pilot button or Header to calculate your exact claim and ripple Day 1 automatically.';
+  if (q.includes('delay') || q.includes('uk261') || q.includes('eu261') || q.includes('refund') || q.includes('cancel')) {
+    return 'Under UK261 / EU261, if your UK-bound or UK-departing flight arrives 3+ hours late for an airline-controllable reason, you may be owed £220–£520 per passenger—plus mandatory Duty of Care meals & hotel even for weather! Tap "Flight Delayed?" in the Co-Pilot button to calculate your exact claim and ripple Day 1 automatically.';
   }
 
-  if (
-    q.includes('drone') ||
-    q.includes('photo') ||
-    q.includes('camera') ||
-    q.includes('blue hour')
-  ) {
+  if (q.includes('drone') || q.includes('photo') || q.includes('camera') || q.includes('blue hour')) {
     return 'In Scotland, drones require a UK CAA Operator ID + Flyer ID. Historic Environment Scotland strictly bans drone takeoffs on castle grounds (Edinburgh Castle, Urquhart, Holyrood Park), while open Highland glens like Old Man of Storr and Sligachan allow responsible Open Category flights >50m from hikers. Enable the Photography & Drone Add-On in Group to see per-stop shooting angles & drone status!';
   }
 
-  if (
-    q.includes('ev') ||
-    q.includes('charg') ||
-    q.includes('electric') ||
-    q.includes('battery')
-  ) {
+  if (q.includes('ev') || q.includes('charg') || q.includes('electric') || q.includes('battery')) {
     return 'Driving an EV in the Highlands is smooth when you pre-plan rapid hubs: Pitlochry (150kW) on the A9 to Inverness, Kyle of Lochalsh (150kW) before crossing the Skye Bridge, and Tyndrum Ionity/Tesla (350kW) on the Glencoe return leg. Turn on the EV Road-Trip Add-On in Group to view live leg battery usage & hotel EV charger badges!';
   }
 
@@ -941,12 +1223,7 @@ export const answerResearchQuestion = (query, state) => {
     return 'Scotland is wonderfully dog-friendly—most Highland pubs (like Seumas’ Bar & Scran & Scallie) and hotels (Kimpton Charlotte Square lets dogs stay free!) welcome pups. Keep dogs on short leads around Skye trails due to grazing sheep, and check the Offline Emergency Vault for 24/7 emergency vets per city.';
   }
 
-  if (
-    q.includes('allerg') ||
-    q.includes('diet') ||
-    q.includes('gluten') ||
-    q.includes('chef')
-  ) {
+  if (q.includes('allerg') || q.includes('diet') || q.includes('gluten') || q.includes('chef')) {
     return 'Edinburgh & Skye restaurants handle allergies exceptionally well (Dishoom even prints separate Vegan/GF/Dairy-Free menus). Open the Translated Chef Allergy Card from your Co-Pilot button or Group → Dietary Add-On to display a high-contrast allergen card in 5 languages!';
   }
 
@@ -966,47 +1243,25 @@ export const answerResearchQuestion = (query, state) => {
     }`;
   }
 
-  if (
-    q.includes('eta') ||
-    q.includes('passport') ||
-    q.includes('customs') ||
-    q.includes('visa')
-  ) {
+  if (q.includes('eta') || q.includes('passport') || q.includes('customs') || q.includes('visa')) {
     return `Every international traveler needs an approved UK Electronic Travel Authorisation (ETA) before boarding. Apply via the official UK ETA app 3–4 weeks before ${formatDateShort(
       state.startDate
     )}. At EDI Arrivals, adults use eGates while families or Special Assistance travelers use the staffed lane immediately left of eGates.`;
   }
 
-  if (
-    q.includes('drive') ||
-    q.includes('skye') ||
-    q.includes('car') ||
-    q.includes('passing')
-  ) {
+  if (q.includes('drive') || q.includes('skye') || q.includes('car') || q.includes('passing')) {
     return 'On Isle of Skye single-track roads, watch for diamond "Passing Place" signs: pull into a bay on your LEFT—or stop opposite one on your RIGHT (never cross onto the right shoulder). Let faster locals overtake from behind, and see the Cultural & Driving Etiquette Briefing on your Trip tab.';
   }
 
-  if (
-    q.includes('tip') ||
-    q.includes('currency') ||
-    q.includes('pound') ||
-    q.includes('cash')
-  ) {
+  if (q.includes('tip') || q.includes('currency') || q.includes('pound') || q.includes('cash')) {
     return 'Scotland is ~99% contactless tap-to-pay. Seated restaurant tipping is 10–12.5% discretionary—always check if a Service Charge is already on the bill, and always pay in GBP (£) on card terminals. Open the Pocket Tip & FX Calculator anytime from your Co-Pilot menu!';
   }
 
-  if (
-    q.includes('point') ||
-    q.includes('hotel') ||
-    q.includes('fhr') ||
-    q.includes('lounge')
-  ) {
+  if (q.includes('point') || q.includes('hotel') || q.includes('fhr') || q.includes('lounge')) {
     return 'Burning points at The Balmoral (62k pts vs. $465/nt) and Kinloch Lodge (45k pts vs. $390/nt) delivers strong 0.75–0.87¢/pt value while stacking Chase/Amex FHR perks. Your connected Priority Pass & Amex Platinum also unlock Plaza Premium (Gate 16) and Aspire Lounges at EDI!';
   }
 
-  return `Great question for "${state.tripTitle}"! You have ${
-    state.days.length
-  } days starting ${formatDateShort(
+  return `Great question for "${state.tripTitle}"! You have ${state.days.length} days starting ${formatDateShort(
     state.startDate
   )}. Try asking about UK261 flight delay rights, tipping & GBP currency, EV charging on Skye, drone laws, wheelchair accessibility, dog-friendly pubs, or restaurant booking windows!`;
 };

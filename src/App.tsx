@@ -1,7 +1,7 @@
 // ============================================================================
-// Roamly v35.3 — Main Application Shell
-// Vote-Free UI + Google Sign-In Profiles + Live Real-Time Shared Cloud Trips
-// + All v35.2 Features (Maps, Dark Mode, Health Pill, Live FX/Weather, 6 Add-Ons)
+// Roamly v35.4 — Main Application Shell
+// Restores AI Route Optimization (Trip Loop + Daily Stop Spatial Optimizer
+// with Exact Miles/Mins Saved & 1-Click Undo) + Google Sign-In & Cloud Sync
 // File: src/App.tsx (or src/App.jsx)
 // ============================================================================
 
@@ -54,6 +54,8 @@ import {
   computeDominoRipple,
   buildRainSafeDay,
   buildJetLagDay1,
+  optimizeTripRouteOrder,
+  optimizeDayRoute,
 } from './engines/scheduleEngine';
 import { optimizeStopsAroundRest } from './engines/daylightEnergy';
 import {
@@ -195,7 +197,7 @@ function RoamlyMain() {
     return createInitialState();
   });
 
-  // Google Account & Real-Time Cloud Sync State (v35.3)
+  // Google Account & Real-Time Cloud Sync State
   const [cloudUser, setCloudUser] = useState(null);
   const [authBusy, setAuthBusy] = useState(false);
   const [activeCloudTripId, setActiveCloudTripId] = useState(() => {
@@ -213,7 +215,6 @@ function RoamlyMain() {
     readCloudTripCodeFromUrl()
   );
 
-  // Prevents echoing incoming remote cloud snapshots right back to Firestore
   const suppressNextCloudPushRef = useRef(false);
 
   // Night-Flight Dark Mode
@@ -246,7 +247,6 @@ function RoamlyMain() {
     }
   }, [state]);
 
-  // Persist activeCloudTripId locally
   useEffect(() => {
     try {
       if (activeCloudTripId) localStorage.setItem(CLOUD_TRIP_KEY, activeCloudTripId);
@@ -256,7 +256,6 @@ function RoamlyMain() {
     }
   }, [activeCloudTripId]);
 
-  // Live Open APIs Sync State
   const [liveSync, setLiveSync] = useState({
     syncing: false,
     fxLive: false,
@@ -277,13 +276,17 @@ function RoamlyMain() {
   const [toast, setToast] = useState(null);
   const [bookingQueue, setBookingQueue] = useState([]);
 
-  // Highlight & Undo Buffers
+  // Highlight, AI Route Optimization & Undo Buffers
   const [highlightedStopId, setHighlightedStopId] = useState(null);
   const [highlightedWalletId, setHighlightedWalletId] = useState(null);
   const [rainUndo, setRainUndo] = useState(null);
   const [jetLagUndo, setJetLagUndo] = useState(null);
   const [dominoUndo, setDominoUndo] = useState(null);
   const [dominoAlert, setDominoAlert] = useState(null);
+  const [tripRouteUndo, setTripRouteUndo] = useState(null);
+  const [tripRouteBanner, setTripRouteBanner] = useState(null);
+  const [dayRouteUndo, setDayRouteUndo] = useState(null);
+  const [dayRouteBanner, setDayRouteBanner] = useState(null);
 
   // Modals
   const [airportNavOpen, setAirportNavOpen] = useState(false);
@@ -402,7 +405,7 @@ function RoamlyMain() {
     );
   }, [cloudUser, activeCloudTripId, showToast]);
 
-  // 5. Debounced push of local edits to Cloud Firestore when connected to a shared trip
+  // 5. Debounced push of local edits to Cloud Firestore
   useEffect(() => {
     if (!cloudUser || !activeCloudTripId) return undefined;
     if (suppressNextCloudPushRef.current) {
@@ -418,7 +421,6 @@ function RoamlyMain() {
     return () => clearTimeout(timer);
   }, [state, cloudUser, activeCloudTripId]);
 
-  // Cloud Account Handlers
   const handleSignInGoogle = async () => {
     setAuthBusy(true);
     try {
@@ -475,7 +477,6 @@ function RoamlyMain() {
     showToast('Disconnected from live sync — editing local copy');
   };
 
-  // Announce if loaded from a static shared URL hash
   useEffect(() => {
     if (loadedFromShare) {
       showToast('Loaded shared trip from link! Your edits auto-save locally.');
@@ -488,10 +489,8 @@ function RoamlyMain() {
     }
   }, [loadedFromShare, showToast]);
 
-  // Live Trip Health Diagnostics Alerts
   const healthAlerts = useMemo(() => computeTripHealthAlerts(state), [state]);
 
-  // Sync Live ECB FX Rates & Open-Meteo Weather
   const syncLiveData = useCallback(
     async (silent = false) => {
       setLiveSync((prev) => ({ ...prev, syncing: true }));
@@ -560,7 +559,6 @@ function RoamlyMain() {
     });
   }, []);
 
-  // Global Cmd/Ctrl + K Shortcut
   useEffect(() => {
     const onKeyDown = (e) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
@@ -582,7 +580,6 @@ function RoamlyMain() {
     }));
   };
 
-  // Copy Live Cloud Invite Link (if synced) or Static Shareable URL
   const handleCopyShareLink = () => {
     try {
       const url = activeCloudTripId
@@ -605,6 +602,108 @@ function RoamlyMain() {
     jetLagUndo,
     dominoUndo,
     dominoAlert,
+    tripRouteUndo,
+    tripRouteBanner,
+    dayRouteUndo,
+    dayRouteBanner,
+
+    // NEW v35.4: AI Optimize Multi-City Trip Loop
+    optimizeTripRoute: () => {
+      const res = optimizeTripRouteOrder(state);
+      if (!res.changed) {
+        setTripRouteBanner({
+          alreadyOptimal: true,
+          beforeMiles: res.beforeMiles,
+          afterMiles: res.afterMiles,
+          savedMiles: 0,
+          savedMins: 0,
+          routeNames: res.routeNames,
+        });
+        showToast(
+          `Your route loop (${res.afterMiles} mi) is already geographically optimal!`
+        );
+        return;
+      }
+      setTripRouteUndo({ prevCities: state.cities, prevDays: state.days });
+      setState((prev) => ({
+        ...prev,
+        cities: res.nextCities,
+        days: res.nextDays,
+      }));
+      setTripRouteBanner({
+        alreadyOptimal: false,
+        beforeMiles: res.beforeMiles,
+        afterMiles: res.afterMiles,
+        savedMiles: res.savedMiles,
+        savedMins: res.savedMins,
+        routeNames: res.routeNames,
+      });
+      showToast(
+        `AI Optimized Trip Loop — saved ${res.savedMiles} mi (~${res.savedMins} mins driving)!`
+      );
+    },
+    undoTripRouteOptimize: () => {
+      if (!tripRouteUndo) return;
+      setState((prev) => ({
+        ...prev,
+        cities: tripRouteUndo.prevCities,
+        days: tripRouteUndo.prevDays,
+      }));
+      setTripRouteUndo(null);
+      setTripRouteBanner(null);
+      showToast('Restored previous city route order');
+    },
+    clearTripRouteBanner: () => setTripRouteBanner(null),
+
+    // NEW v35.4: AI Optimize Daily Itinerary Stop Order & Timing
+    optimizeDayRoute: (dayId) => {
+      const day = state.days.find((d) => d.id === dayId);
+      if (!day) return;
+      const res = optimizeDayRoute(day, state);
+      if (!res.changed) {
+        setDayRouteBanner({
+          dayId,
+          alreadyOptimal: true,
+          beforeMiles: res.beforeMiles,
+          afterMiles: res.afterMiles,
+          savedMiles: 0,
+          savedMins: 0,
+          fixedConflictsCount: 0,
+        });
+        showToast(`Day ${day.dayNum} stops are already in optimal spatial & timing order!`);
+        return;
+      }
+      setDayRouteUndo({ dayId, prevStops: day.stops });
+      updateDayStops(dayId, () => res.nextStops);
+      setDayRouteBanner({
+        dayId,
+        alreadyOptimal: false,
+        beforeMiles: res.beforeMiles,
+        afterMiles: res.afterMiles,
+        savedMiles: res.savedMiles,
+        savedMins: res.savedMins,
+        fixedConflictsCount: res.fixedConflictsCount,
+      });
+      const highlights = [];
+      if (res.savedMiles > 0) highlights.push(`saved ${res.savedMiles} mi`);
+      if (res.savedMins > 0) highlights.push(`${res.savedMins}m transit`);
+      if (res.fixedConflictsCount > 0) {
+        highlights.push(`fixed ${res.fixedConflictsCount} schedule conflict(s)`);
+      }
+      showToast(
+        `AI Optimized Day ${day.dayNum}${
+          highlights.length ? ` (${highlights.join(' · ')})` : ' stop order & timing'
+        }!`
+      );
+    },
+    undoDayRouteOptimize: () => {
+      if (!dayRouteUndo) return;
+      updateDayStops(dayRouteUndo.dayId, () => dayRouteUndo.prevStops);
+      setDayRouteUndo(null);
+      setDayRouteBanner(null);
+      showToast('Restored previous day stop order');
+    },
+    clearDayRouteBanner: () => setDayRouteBanner(null),
 
     // Modals & Tool Launchers
     openAccountModal: () => setAccountModalOpen(true),
@@ -641,13 +740,11 @@ function RoamlyMain() {
       showToast('Toggle any of the 6 Optional Plug-In Add-Ons in the Care Dock');
     },
 
-    // Target Budget Cap
     updateBudgetCap: (capUSD) => {
       setState((prev) => ({ ...prev, budgetCapUSD: Number(capUSD) || 5500 }));
       showToast(`Updated Target Budget Cap to $${Number(capUSD).toLocaleString()}`);
     },
 
-    // Traveler Passport / KTN / Seat / UK ETA Updater
     updateTravelerDocs: (travelerId, patch) => {
       setState((prev) => ({
         ...prev,
@@ -657,7 +754,6 @@ function RoamlyMain() {
       }));
     },
 
-    // Smart Packing Bag Sorter
     setPackingBag: (itemId, bagName) => {
       setState((prev) => ({
         ...prev,
@@ -666,7 +762,6 @@ function RoamlyMain() {
       showToast(`Assigned item to ${bagName}`);
     },
 
-    // Dynamic City Builder (+ Add City, Reorder ↑/↓, Remove City)
     addDestinationCity: ({ name, nights = 1, hotelId = 'h_kimpton', starterStop }) => {
       const cityId = `c_custom_${Date.now()}`;
       setState((prev) => {
@@ -716,7 +811,8 @@ function RoamlyMain() {
 
         return { ...prev, cities: nextCities, days: redatedDays };
       });
-      showToast(`Added ${name} (${nights} nt) to your route & live map!`);
+      setTripRouteBanner(null);
+      showToast(`Added ${name} (${nights} nt) — click "AI Optimize Route" to place it cleanly!`);
     },
 
     reorderCity: (cityId, dir) => {
@@ -749,6 +845,7 @@ function RoamlyMain() {
 
         return { ...prev, cities: nextCities, days: redated };
       });
+      setTripRouteBanner(null);
       showToast('Reordered route cities & updated day dates');
     },
 
@@ -774,10 +871,10 @@ function RoamlyMain() {
 
         return { ...prev, cities: nextCities, days: nextDays };
       });
+      setTripRouteBanner(null);
       showToast('Removed destination city & recalibrated dates');
     },
 
-    // Editable Trip Title, Start Date & City Nights Builder
     updateTripMeta: (patch) => {
       setState((prev) => {
         const nextStart = patch.startDate || prev.startDate;
@@ -853,7 +950,6 @@ function RoamlyMain() {
       showToast(delta > 0 ? 'Added 1 extra night & day to itinerary' : 'Removed 1 night from city');
     },
 
-    // All 6 Optional Plug-In Care Add-Ons Updater
     updateCareAddOn: (addonKey, patch) => {
       setState((prev) => {
         const cur = prev.careAddOns?.[addonKey] || {};
@@ -871,7 +967,6 @@ function RoamlyMain() {
       }
     },
 
-    // Booking Status Pill Cycling & Memory Journal
     cycleStopStatus: (stopId) => {
       const order = ['booked', 'needs_res', 'flexible'];
       setState((prev) => {
@@ -893,7 +988,6 @@ function RoamlyMain() {
       }));
     },
 
-    // Magic Paste Confirmation Importer
     importMagicBooking: (parsed, targetDayId) => {
       const newWalletPass = {
         id: `w_magic_${Date.now()}`,
@@ -940,7 +1034,6 @@ function RoamlyMain() {
       );
     },
 
-    // Cities & Hotels
     toggleCityPayMode: (cityId) => {
       setState((prev) => ({
         ...prev,
@@ -960,7 +1053,6 @@ function RoamlyMain() {
       showToast(`Updated hotel to ${HOTELS_BY_ID[hotelId]?.name || 'selected hotel'}`);
     },
 
-    // Itinerary Stop Editing & Reordering
     fixStopTime: (dayId, stopId, newTime) => {
       updateDayStops(dayId, (stops) =>
         stops.map((s) => (s.id === stopId ? { ...s, startTime: newTime } : s))
@@ -1062,7 +1154,6 @@ function RoamlyMain() {
       showToast(`Timed outdoor stop for Golden Hour (${formatTime12(targetTime)})`);
     },
 
-    // Pit-Stop Radar
     addPitStopToDay: (dayId, pitStop) => {
       const targetDay = state.days.find((d) => d.id === dayId);
       if (!targetDay) return;
@@ -1078,7 +1169,6 @@ function RoamlyMain() {
       showToast(`Added ${pitStop.name} to Day ${targetDay.dayNum}`);
     },
 
-    // Weather Plan B & Jet-Lag Gentle Day 1
     applyRainSafePlan: (dayId) => {
       const day = state.days.find((d) => d.id === dayId);
       if (!day) return;
@@ -1116,7 +1206,6 @@ function RoamlyMain() {
       showToast('Restored previous Day 1 schedule');
     },
 
-    // Energy & Adaptive Rest/Nap Optimizer
     pinAndOptimizeRest: (dayId) => {
       const day = state.days.find((d) => d.id === dayId);
       if (!day) return;
@@ -1135,7 +1224,6 @@ function RoamlyMain() {
       showToast('Removed pinned rest lock');
     },
 
-    // Live Domino Rescheduler
     applyDominoShift: (dayId, fromIdx, deltaMins) => {
       const day = state.days.find((d) => d.id === dayId);
       if (!day) return;
@@ -1196,7 +1284,6 @@ function RoamlyMain() {
       showToast('Applied 1-Tap Domino Smart Fix');
     },
 
-    // Divide & Conquer Parallel Tracks
     rejoinParallelTrack: (dayId, stopId) => {
       updateDayStops(dayId, (stops) =>
         stops.map((s) => (s.id === stopId ? { ...s, parallelTrack: undefined } : s))
@@ -1204,7 +1291,6 @@ function RoamlyMain() {
       showToast('Rejoined everyone onto a single shared track');
     },
 
-    // Booking Queue & Packing / Countdown
     addToBookingQueue: (item) => {
       setBookingQueue((q) => (q.some((x) => x.id === item.id) ? q : [...q, item]));
       showToast(`Added "${item.title}" to Booking Queue`);
@@ -1246,7 +1332,6 @@ function RoamlyMain() {
       }));
     },
 
-    // Expenses & Settlement
     addExpense: (expense) => {
       setState((prev) => ({
         ...prev,
@@ -1270,7 +1355,6 @@ function RoamlyMain() {
       }));
     },
 
-    // Group
     removeTraveler: (id) => {
       setState((prev) => ({
         ...prev,
@@ -1279,7 +1363,6 @@ function RoamlyMain() {
       showToast('Removed traveler from group');
     },
 
-    // Wallet
     addWalletItem: (item) => {
       setState((prev) => ({
         ...prev,
@@ -1502,7 +1585,7 @@ function RoamlyMain() {
                     Roamly
                   </span>
                   <span className="px-2 py-0.5 rounded-full bg-gradient-to-r from-[#16322B] to-[#C85A32] text-white text-[10px] font-extrabold">
-                    v35.3
+                    v35.4
                   </span>
                 </div>
                 <div className="text-[11px] font-semibold text-[#6B726E] flex items-center gap-1.5">
@@ -1519,7 +1602,6 @@ function RoamlyMain() {
 
             {/* Right Utility Controls */}
             <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-              {/* Trip Health Diagnostics Pill */}
               <button
                 type="button"
                 onClick={() => setHealthModalOpen(true)}
@@ -1538,7 +1620,6 @@ function RoamlyMain() {
                 </span>
               </button>
 
-              {/* 6-Add-On Care Dock Trigger */}
               <button
                 type="button"
                 onClick={actions.goToCareAddOns}
@@ -1567,7 +1648,6 @@ function RoamlyMain() {
                 )}
               </button>
 
-              {/* Live FX & Weather Sync */}
               <button
                 type="button"
                 onClick={() => syncLiveData(false)}
@@ -1581,7 +1661,6 @@ function RoamlyMain() {
                 />
               </button>
 
-              {/* Offline Emergency SOS Vault */}
               <button
                 type="button"
                 onClick={() => setEmergencyVaultOpen(true)}
@@ -1592,7 +1671,6 @@ function RoamlyMain() {
                 <span className="hidden md:inline">SOS</span>
               </button>
 
-              {/* Global Cmd/Ctrl+K Quick Search */}
               <button
                 type="button"
                 onClick={() => setQuickSearchOpen(true)}
@@ -1604,7 +1682,6 @@ function RoamlyMain() {
                 </kbd>
               </button>
 
-              {/* Live Mode Toggle */}
               <button
                 type="button"
                 onClick={() => setLiveMode((m) => !m)}
@@ -1618,7 +1695,6 @@ function RoamlyMain() {
                 <span>{liveMode ? 'Live ON' : 'Live'}</span>
               </button>
 
-              {/* Currency Selector */}
               <select
                 value={state.currency}
                 onChange={(e) => setState((prev) => ({ ...prev, currency: e.target.value }))}
@@ -1629,7 +1705,6 @@ function RoamlyMain() {
                 <option value="EUR">EUR</option>
               </select>
 
-              {/* Night-Flight Dark Mode Toggle */}
               <button
                 type="button"
                 onClick={() => setDarkMode((d) => !d)}
@@ -1643,7 +1718,6 @@ function RoamlyMain() {
                 )}
               </button>
 
-              {/* JSON Backup */}
               <button
                 type="button"
                 onClick={() => setBackupOpen(true)}
@@ -1653,7 +1727,7 @@ function RoamlyMain() {
                 <Save className="h-3.5 w-3.5" />
               </button>
 
-              {/* NEW v35.3: Google Sign-In Profile & Live Cloud Sync Button */}
+              {/* Google Sign-In Profile & Live Cloud Sync Button */}
               <button
                 type="button"
                 onClick={() => setAccountModalOpen(true)}

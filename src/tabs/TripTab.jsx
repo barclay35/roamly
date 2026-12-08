@@ -1,7 +1,7 @@
 // ============================================================================
-// Roamly v35.3 — Trip Overview Tab (Vote-Free, Clean Collaborative Edition)
-// Dynamic "+ Add Destination City" & Reorder Builder, Shareable Link,
-// Spoken Scottish Pronunciation Guide, Zoomable Route Map, Lounges & Luggage
+// Roamly v35.4 — Trip Overview Tab (AI Trip Loop Optimizer + Vote-Free)
+// Dynamic "+ Add Destination City" & Reorder Builder, 1-Click AI Optimize Route
+// with Miles/Mins Saved & Undo, Shareable Link, Spoken Pronunciation & Map
 // File: src/tabs/TripTab.jsx
 // ============================================================================
 
@@ -35,12 +35,16 @@ import {
   BookOpen,
   ShieldAlert,
   Check,
+  CheckCircle2,
   Star,
   Share2,
   Volume2,
   ArrowUp,
   ArrowDown,
   Trash2,
+  Route,
+  Undo2,
+  X,
 } from 'lucide-react';
 import {
   formatMoney,
@@ -366,7 +370,7 @@ export default function TripTab({ state, actions }) {
         </div>
       </div>
 
-      {/* 4. DYNAMIC CITY ROUTE BUILDER HEADER + "+ ADD DESTINATION CITY" */}
+      {/* 4. DYNAMIC CITY ROUTE BUILDER HEADER + AI OPTIMIZE ROUTE + ADD CITY */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 className="text-sm font-extrabold text-[#16322B]">
@@ -374,18 +378,100 @@ export default function TripTab({ state, actions }) {
             {state.days.length} Days)
           </h3>
           <p className="text-[11px] text-[#6B726E]">
-            Adjust nights, reorder destinations with ↑ / ↓, or add new Scottish stops anytime.
+            Adjust nights, reorder with ↑ / ↓, add Scottish stops, or let AI find the shortest loop.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => setShowAddCity((v) => !v)}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#16322B] hover:bg-[#1E443B] text-white text-xs font-extrabold shadow-sm"
-        >
-          <Plus className="h-3.5 w-3.5" />
-          {showAddCity ? 'Close City Picker' : '+ Add Destination City'}
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => actions.optimizeTripRoute?.()}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#C85A32] to-amber-600 hover:from-[#B54E2A] hover:to-amber-700 text-white text-xs font-extrabold shadow-sm"
+            title="Find the mathematically shortest geographic driving loop from your arrival to departure hub"
+          >
+            <Route className="h-3.5 w-3.5" />
+            <span>AI Optimize Route</span>
+          </button>
+
+          {actions.tripRouteUndo && (
+            <button
+              type="button"
+              onClick={() => actions.undoTripRouteOptimize?.()}
+              className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl border border-[#E7E1D6] bg-white hover:border-[#16322B] text-xs font-extrabold text-[#16322B]"
+            >
+              <Undo2 className="h-3.5 w-3.5 text-[#C85A32]" />
+              Undo
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setShowAddCity((v) => !v)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#16322B] hover:bg-[#1E443B] text-white text-xs font-extrabold shadow-sm"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            {showAddCity ? 'Close City Picker' : '+ Add Destination City'}
+          </button>
+        </div>
       </div>
+
+      {/* NEW v35.4: AI TRIP ROUTE OPTIMIZATION RESULT BANNER */}
+      {actions.tripRouteBanner && (
+        <div
+          className={`rounded-2xl border p-3.5 flex flex-wrap items-center justify-between gap-3 shadow-xs ${
+            actions.tripRouteBanner.alreadyOptimal
+              ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
+              : 'bg-amber-50 border-amber-300 text-amber-950'
+          }`}
+        >
+          <div className="flex items-start gap-2.5 flex-1 min-w-[220px]">
+            <CheckCircle2
+              className={`h-4 w-4 shrink-0 mt-0.5 ${
+                actions.tripRouteBanner.alreadyOptimal ? 'text-emerald-600' : 'text-[#C85A32]'
+              }`}
+            />
+            <div className="space-y-0.5 text-xs">
+              <div className="font-extrabold">
+                {actions.tripRouteBanner.alreadyOptimal
+                  ? `AI Route Check: Already Optimal (~${actions.tripRouteBanner.afterMiles} mi total loop)`
+                  : `AI Optimized Trip Loop — Saved ${actions.tripRouteBanner.savedMiles} mi (~${actions.tripRouteBanner.savedMins} mins driving)!`}
+              </div>
+              <div className="text-[11px] opacity-90">
+                {actions.tripRouteBanner.alreadyOptimal
+                  ? `Current sequence (${actions.tripRouteBanner.routeNames.join(
+                      ' → '
+                    )}) is the shortest geographic loop between ${arrivalHubInfo.code} and ${
+                      departureHubInfo.code
+                    }.`
+                  : `Shortened from ~${actions.tripRouteBanner.beforeMiles} mi → ~${
+                      actions.tripRouteBanner.afterMiles
+                    } mi (${actions.tripRouteBanner.routeNames.join(
+                      ' → '
+                    )}) and recalibrated all itinerary dates.`}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {actions.tripRouteUndo && !actions.tripRouteBanner.alreadyOptimal && (
+              <button
+                type="button"
+                onClick={() => actions.undoTripRouteOptimize?.()}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white border border-amber-300 hover:border-[#16322B] text-xs font-extrabold text-[#16322B]"
+              >
+                <Undo2 className="h-3.5 w-3.5" /> Undo
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => actions.clearTripRouteBanner?.()}
+              className="p-1.5 rounded-lg hover:bg-black/5 text-[#6B726E]"
+              aria-label="Dismiss route optimization banner"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Expandable "+ Add Destination City" Panel */}
       {showAddCity && (
@@ -844,7 +930,6 @@ export default function TripTab({ state, actions }) {
 
       {/* 7. LUGGAGE SOLVER, CULTURAL BRIEFING & SPOKEN SCOTTISH PRONUNCIATION GUIDE */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        {/* Checkout Luggage Solver */}
         <div className="rounded-2xl bg-white border border-[#E7E1D6] overflow-hidden shadow-sm">
           <button
             type="button"
@@ -901,7 +986,6 @@ export default function TripTab({ state, actions }) {
           )}
         </div>
 
-        {/* Cultural & Driving Etiquette Briefing */}
         <div className="rounded-2xl bg-white border border-[#E7E1D6] overflow-hidden shadow-sm">
           <button
             type="button"
@@ -946,7 +1030,6 @@ export default function TripTab({ state, actions }) {
           )}
         </div>
 
-        {/* Spoken Scottish Pronunciation & Phrasebook Audio Guide */}
         <div className="rounded-2xl bg-white border border-[#E7E1D6] overflow-hidden shadow-sm">
           <button
             type="button"

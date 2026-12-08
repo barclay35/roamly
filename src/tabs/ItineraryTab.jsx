@@ -1,7 +1,7 @@
 // ============================================================================
-// Roamly v35.3 — Clean, Vote-Free Itinerary Tab
-// Quiet Mode Density Toggle, Live Open-Meteo Sync, Live "Right Now" Companion,
-// Zoomable Pin Map, Wallet Confirmation Badges, 6 Add-Ons & Domino Rescheduler
+// Roamly v35.4 — Itinerary Tab (AI Day Route Optimizer + Vote-Free)
+// 1-Click AI Optimize Day (Shortest Spatial Path + Conflict-Free Timing + Undo),
+// Quiet Mode, Live Open-Meteo Sync, Live "Right Now" Companion & Zoomable Map
 // File: src/tabs/ItineraryTab.jsx
 // ============================================================================
 
@@ -56,6 +56,8 @@ import {
   AlignJustify,
   LayoutList,
   RefreshCw,
+  Route,
+  X,
 } from 'lucide-react';
 import {
   formatMoney,
@@ -141,6 +143,10 @@ export default function ItineraryTab({
     () => computeDayEnergy(day, care, drivingLeg),
     [day, care, drivingLeg]
   );
+
+  const dayBanner =
+    actions.dayRouteBanner?.dayId === day.id ? actions.dayRouteBanner : null;
+  const hasDayUndo = actions.dayRouteUndo?.dayId === day.id;
 
   const toggleDrawer = (key) =>
     setActiveDrawer((cur) => (cur === key ? null : key));
@@ -398,7 +404,7 @@ export default function ItineraryTab({
         </div>
       )}
 
-      {/* 3. GLANCEABLE DAY COMMAND STRIP + QUIET MODE TOGGLE (Vote-Free!) */}
+      {/* 3. GLANCEABLE DAY COMMAND STRIP + AI OPTIMIZE DAY + QUIET MODE */}
       <div className="rounded-2xl bg-white border border-[#E7E1D6] p-3 shadow-sm space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-1.5">
@@ -526,7 +532,7 @@ export default function ItineraryTab({
             </button>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
             {/* Compact / Detailed Quiet Mode Density Switcher */}
             <div
               className="inline-flex items-center rounded-xl border border-[#E7E1D6] bg-[#FAF8F4] p-0.5"
@@ -558,6 +564,28 @@ export default function ItineraryTab({
               </button>
             </div>
 
+            {/* NEW v35.4: 1-Click AI Optimize Day Route Button */}
+            <button
+              type="button"
+              onClick={() => actions.optimizeDayRoute?.(day.id)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-[#C85A32] to-amber-600 hover:from-[#B54E2A] hover:to-amber-700 text-white text-xs font-extrabold shadow-sm"
+              title="Reorder flexible stops into the shortest geographic path & auto-fix opening-hour/transit conflicts"
+            >
+              <Route className="h-3.5 w-3.5" />
+              <span>AI Optimize Day</span>
+            </button>
+
+            {hasDayUndo && (
+              <button
+                type="button"
+                onClick={() => actions.undoDayRouteOptimize?.()}
+                className="inline-flex items-center gap-1 px-2 py-1.5 rounded-xl border border-[#E7E1D6] bg-[#FAF8F4] hover:border-[#16322B] text-xs font-extrabold text-[#16322B]"
+                title="Undo Day Route Optimization"
+              >
+                <Undo2 className="h-3.5 w-3.5 text-[#C85A32]" />
+              </button>
+            )}
+
             <button
               type="button"
               onClick={actions.openAddStopModal}
@@ -568,6 +596,67 @@ export default function ItineraryTab({
             </button>
           </div>
         </div>
+
+        {/* NEW v35.4: AI DAY ROUTE OPTIMIZATION RESULT BANNER */}
+        {dayBanner && (
+          <div
+            className={`rounded-xl border p-3 flex flex-wrap items-center justify-between gap-2.5 ${
+              dayBanner.alreadyOptimal
+                ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
+                : 'bg-amber-50 border-amber-300 text-amber-950'
+            }`}
+          >
+            <div className="flex items-start gap-2 flex-1 min-w-[200px] text-xs">
+              <CheckCircle2
+                className={`h-4 w-4 shrink-0 mt-0.5 ${
+                  dayBanner.alreadyOptimal ? 'text-emerald-600' : 'text-[#C85A32]'
+                }`}
+              />
+              <div>
+                <div className="font-extrabold">
+                  {dayBanner.alreadyOptimal
+                    ? `AI Route Check: Day ${day.dayNum} is Already Optimal (${dayBanner.afterMiles} mi total)`
+                    : `AI Optimized Day ${day.dayNum} Route & Timing!`}
+                </div>
+                <div className="text-[11px] opacity-90 mt-0.5">
+                  {dayBanner.alreadyOptimal ? (
+                    'Stops are already arranged cleanly with minimal backtracking and no schedule conflicts.'
+                  ) : (
+                    <>
+                      Distance: <strong>{dayBanner.beforeMiles} mi → {dayBanner.afterMiles} mi</strong>
+                      {dayBanner.savedMiles > 0 && ` (saved ${dayBanner.savedMiles} mi`}
+                      {dayBanner.savedMins > 0 && ` · ${dayBanner.savedMins}m transit`}
+                      {dayBanner.savedMiles > 0 && ')'}
+                      {dayBanner.fixedConflictsCount > 0 &&
+                        ` · Auto-fixed ${dayBanner.fixedConflictsCount} opening-hour / transit conflict(s)`}
+                      . Fixed anchors, rest locks & evening dinners stayed protected.
+                    </>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              {hasDayUndo && !dayBanner.alreadyOptimal && (
+                <button
+                  type="button"
+                  onClick={() => actions.undoDayRouteOptimize?.()}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-amber-300 hover:border-[#16322B] text-[11px] font-extrabold text-[#16322B]"
+                >
+                  <Undo2 className="h-3 w-3" /> Undo
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => actions.clearDayRouteBanner?.()}
+                className="p-1 rounded-lg hover:bg-black/5 text-[#6B726E]"
+                aria-label="Dismiss day optimization banner"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* DRAWER A: Weather & Rain-Safe Plan B + Live Sync */}
         {activeDrawer === 'weather' && (
@@ -1252,7 +1341,7 @@ export default function ItineraryTab({
                     </div>
                   </div>
 
-                  {/* Right: Cost & Quick Controls (No Voting Clutter) */}
+                  {/* Right: Cost & Quick Controls */}
                   <div className="flex flex-col items-end gap-2 shrink-0">
                     {showRichBody && (venue?.costUSD || stop.costUSD) > 0 && (
                       <span className="text-xs font-extrabold text-[#16322B]">
