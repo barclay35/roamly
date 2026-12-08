@@ -1,1121 +1,496 @@
-// ============================================================================
-// Roamly v35.6 — Trip Overview Tab (Custom Airbnb/B&B Stays, Self-Contained
-// City Coords, Destination Pack Adapter, AI Trip Loop Optimizer & Live Map)
-// File: src/tabs/TripTab.jsx
-// ============================================================================
-
 import React, { useState } from 'react';
 import {
-  Plane,
-  Train,
-  Hotel,
+  Calendar,
+  Clock,
   MapPin,
+  Plus,
+  Edit3,
+  Trash2,
+  Sparkles,
+  Crown,
+  Sun,
+  Sunrise,
+  Sunset,
+  Plane,
   Car,
+  MessageSquare,
+  FileText,
+  Mail,
+  BookOpen,
+  Building2,
+  Utensils,
+  Check,
+  EyeOff,
+  Navigation,
   ChevronDown,
   ChevronUp,
-  Plus,
-  Minus,
-  Sparkles,
-  Edit3,
-  Award,
-  Baby,
-  Accessibility,
-  Heart,
-  Clock,
-  Landmark,
-  Coffee,
-  BatteryCharging,
-  Mountain,
-  CalendarDays,
-  Map,
-  Download,
-  Printer,
-  Luggage,
-  BookOpen,
-  ShieldAlert,
-  Check,
-  CheckCircle2,
-  Star,
-  Share2,
-  Volume2,
-  ArrowUp,
-  ArrowDown,
-  Trash2,
-  Route,
-  Undo2,
-  X,
 } from 'lucide-react';
-import {
+
+export function TripTab({
+  trip,
+  days = [],
+  activeDayIndex = 0,
+  onSelectDay,
+  uiMode = 'copilot',
+  hostMode = false,
+  currency = 'USD',
   formatMoney,
-  formatTime12,
-  formatDateShort,
-  toMins,
-  fromMins,
-} from '../utils/formatters';
-import { VENUES_BY_ID } from '../data/catalog';
-import { HUBS_BY_ID, TRANSPORT_HUBS } from '../data/hubs';
-import {
-  getDestinationPack,
-  getRegionProfile,
-  getAllHotels,
-  getHotelById,
-} from '../data/destinationPacks';
-import {
-  SCOTLAND_ADDABLE_CITIES,
-  SCOTTISH_PHRASEBOOK,
-  speakPronunciation,
-} from '../utils/liveApis';
-import {
-  generateTripICS,
-  openPrintableTripSheet,
-  downloadTextFile,
-} from '../utils/exportAndParsers';
-import { computeHotelLoyalty } from '../engines/loyaltyBudget';
-import InteractiveMap from '../components/InteractiveMap';
+  solarInfo = null,
+  travelers = [],
+  canEdit = true,
+  isOptimizing = false,
+  onAddActivity,
+  onEditActivity,
+  onDeleteActivity,
+  onOptimizeDay,
+  onOpenStayModal,
+  onOpenTemplatesModal,
+  onOpenVipBook,
+  onExportLookbookPdf,
+  onOpenConciergeEmail,
+  onCopyDaySms,
+  mapSlot = null,
+}) {
+  const [copiedDayIdx, setCopiedDayIdx] = useState(null);
+  const [showMap, setShowMap] = useState(uiMode !== 'essential');
 
-const PIT_FILTERS = ['All', 'Castle', 'Viewpoint', 'EV', 'Coffee & Rest'];
+  const isEssential = uiMode === 'essential';
+  const isVip = uiMode === 'vip';
 
-export default function TripTab({ state, actions }) {
-  const [expandedLegId, setExpandedLegId] = useState('leg_inv_skye');
-  const [pitFilter, setPitFilter] = useState('All');
-  const [showRouteMap, setShowRouteMap] = useState(true);
-  const [editingMeta, setEditingMeta] = useState(false);
-  const [showEtiquette, setShowEtiquette] = useState(false);
-  const [showLuggage, setShowLuggage] = useState(false);
-  const [showPhrasebook, setShowPhrasebook] = useState(false);
-  const [speakingId, setSpeakingId] = useState(null);
-  const [showAddCity, setShowAddCity] = useState(false);
-  const [customCityName, setCustomCityName] = useState('');
-  const [customCityNights, setCustomCityNights] = useState(1);
+  const currentDay = days[activeDayIndex] || days[0] || {
+    dayNum: 1,
+    city: trip?.countryContext || 'Scotland',
+    date: '',
+    stops: [],
+  };
 
-  const pack = getDestinationPack(state.destinationId || 'scotland');
-  const region = getRegionProfile(state);
+  const activities = Array.isArray(currentDay.stops)
+    ? currentDay.stops
+    : Array.isArray(currentDay.activities)
+    ? currentDay.activities
+    : [];
 
-  const care = state.careAddOns || {};
-  const infantOn = Boolean(care.infant?.enabled);
-  const mobilityOn = Boolean(care.mobility?.enabled);
-  const petOn = Boolean(care.pet?.enabled);
-  const evOn = Boolean(care.ev?.enabled);
-
-  const connectedMap = Object.fromEntries(
-    (state.partners || []).map((p) => [p.id, Boolean(p.connected)])
+  const groupDietary = Array.from(
+    new Set(
+      (travelers || []).flatMap((t) =>
+        Array.isArray(t?.dietaryNeeds)
+          ? t.dietaryNeeds
+          : Array.isArray(t?.dietary)
+          ? t.dietary.filter((d) => d !== 'No Restrictions')
+          : []
+      )
+    )
   );
 
-  const arrivalHubInfo = HUBS_BY_ID[state.arrivalHub.hubId] || TRANSPORT_HUBS[0];
-  const departureHubInfo = HUBS_BY_ID[state.departureHub.hubId] || TRANSPORT_HUBS[0];
-
-  const checkInReadyTime = fromMins(
-    toMins(state.departureHub.departureTime || '17:30') -
-      (Number(state.departureHub.checkInBufferMins) || 150)
-  );
-  const arrivalClearTime = fromMins(
-    toMins(state.arrivalHub.landingTime || '08:15') +
-      (Number(state.arrivalHub.customsMins) || 45) +
-      (Number(state.arrivalHub.transferMins) || 30)
-  );
-
-  const departureLounges = (
-    pack.airportLounges?.[state.departureHub.hubId] ||
-    pack.airportLounges?.edi ||
-    []
-  ).map((lounge) => ({
-    ...lounge,
-    unlocked: lounge.partnerIds.some((pid) => connectedMap[pid]),
-  }));
-
-  const overnightCitiesCount = (state.cities || []).filter((c) => c.nights > 0).length;
-
-  const renderPitIcon = (type) => {
-    if (type === 'Castle') return <Landmark className="h-3.5 w-3.5 text-[#C85A32]" />;
-    if (type === 'EV') return <BatteryCharging className="h-3.5 w-3.5 text-emerald-600" />;
-    if (type === 'Coffee & Rest') return <Coffee className="h-3.5 w-3.5 text-amber-600" />;
-    return <Mountain className="h-3.5 w-3.5 text-sky-600" />;
+  const fmt = (amount) => {
+    if (amount === null || amount === undefined || amount === '') return '';
+    if (typeof formatMoney === 'function') return formatMoney(amount, currency);
+    return `${currency} ${Number(amount).toLocaleString()}`;
   };
 
-  const handleExportICS = () => {
-    const ics = generateTripICS(state, VENUES_BY_ID);
-    const slug = (state.tripTitle || 'roamly-trip')
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-');
-    downloadTextFile(`${slug}.ics`, ics, 'text/calendar;charset=utf-8');
-    actions.trackEvent?.('export_ics');
+  const handleSmsCopy = async () => {
+    if (onCopyDaySms) {
+      await onCopyDaySms(currentDay, activeDayIndex);
+    }
+    setCopiedDayIdx(activeDayIndex);
+    setTimeout(() => setCopiedDayIdx(null), 2200);
   };
 
-  const handlePrintSheet = () => {
-    const mergedHotelsById = Object.fromEntries(
-      getAllHotels(state).map((h) => [h.id, h])
-    );
-    openPrintableTripSheet(state, VENUES_BY_ID, mergedHotelsById);
-  };
-
-  const handleSpeak = (phrase) => {
-    setSpeakingId(phrase.id);
-    speakPronunciation(phrase.speakText || phrase.term);
-    setTimeout(() => setSpeakingId((cur) => (cur === phrase.id ? null : cur)), 1400);
-  };
-
-  const handleAddPresetCity = (preset) => {
-    actions.addDestinationCity({
-      name: preset.name,
-      nights: 1,
-      hotelId: preset.defaultHotelId || 'h_kimpton',
-      coords: preset.coords || null,
-      starterStop: preset.starterStop,
-    });
-    setShowAddCity(false);
-  };
-
-  const handleAddCustomCity = (e) => {
-    e.preventDefault();
-    const cleaned = customCityName.trim();
-    if (!cleaned) return;
-    actions.addDestinationCity({
-      name: cleaned,
-      nights: Math.max(1, Number(customCityNights) || 1),
-      hotelId: 'h_kimpton',
-      coords: region.defaultCoords || { lat: 55.951, lng: -3.194 },
-      starterStop: {
-        title: `Explore ${cleaned} Historic Centre & Local Dining`,
-        startTime: '11:00',
-        durationMins: 105,
-        costUSD: 25,
-        note: `Custom destination stop in ${cleaned}.`,
-      },
-    });
-    setCustomCityName('');
-    setCustomCityNights(1);
-    setShowAddCity(false);
-  };
+  const stay = currentDay.stay || trip?.activeStay || null;
+  const arrHub = trip?.arrivalHub || {};
 
   return (
     <div className="space-y-5">
-      {/* 1. EDITABLE TRIP HERO & EXPORT / SHARE TOOLBAR */}
-      <div className="rounded-2xl bg-gradient-to-r from-[#16322B] to-[#234A40] text-white p-5 shadow-md space-y-4">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="space-y-1">
-            <div className="inline-flex flex-wrap items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-emerald-200">
-              <CalendarDays className="h-3.5 w-3.5" />
-              <span>
-                {formatDateShort(state.startDate)} · {state.days.length} Days ·{' '}
-                {state.travelers.length} Adult{state.travelers.length === 1 ? '' : 's'}
-                {infantOn ? ` + ${care.infant.name}` : ''}
-                {mobilityOn ? ` · ♿ ${care.mobility.label}` : ''}
-                {petOn ? ` · 🐾 ${care.pet.petName}` : ''}
-                {evOn ? ' · ⚡ EV Mode' : ''}
-              </span>
-            </div>
-
-            {editingMeta ? (
-              <div className="flex flex-wrap items-center gap-2 pt-1">
-                <input
-                  type="text"
-                  value={state.tripTitle}
-                  onChange={(e) => actions.updateTripMeta({ tripTitle: e.target.value })}
-                  className="px-3 py-1.5 rounded-xl bg-white text-[#16322B] text-sm font-extrabold min-w-[220px]"
-                  placeholder="Trip Title"
-                />
-                <input
-                  type="date"
-                  value={state.startDate}
-                  onChange={(e) => actions.updateTripMeta({ startDate: e.target.value })}
-                  className="px-3 py-1.5 rounded-xl bg-white text-[#16322B] text-xs font-extrabold"
-                />
-                <button
-                  type="button"
-                  onClick={() => setEditingMeta(false)}
-                  className="px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-white text-xs font-extrabold"
-                >
-                  Done ✓
-                </button>
-              </div>
-            ) : (
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-xl sm:text-2xl font-extrabold">{state.tripTitle}</h2>
-                <button
-                  type="button"
-                  onClick={() => setEditingMeta(true)}
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white/15 hover:bg-white/25 text-[11px] font-bold text-emerald-100"
-                  title="Edit trip title & start date"
-                >
-                  <Edit3 className="h-3 w-3" /> Edit Dates/Name
-                </button>
-              </div>
-            )}
-
-            <p className="text-xs sm:text-sm text-emerald-100/90">
-              {(state.cities || []).map((c) => c.city || c.name).join(' → ')}
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setShowRouteMap((m) => !m)}
-              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-extrabold border transition ${
-                showRouteMap
-                  ? 'bg-amber-400 text-[#16322B] border-amber-300'
-                  : 'bg-white/15 hover:bg-white/25 text-white border-white/20'
-              }`}
-            >
-              <Map className="h-3.5 w-3.5" />
-              {showRouteMap ? 'Hide Map' : 'Live Map'}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => actions.copyShareLink?.()}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-500/25 hover:bg-emerald-500/40 text-white text-xs font-extrabold border border-emerald-300/40"
-              title="Copy a live cloud invite or shareable trip link"
-            >
-              <Share2 className="h-3.5 w-3.5" />
-              Share Trip
-            </button>
-
-            <button
-              type="button"
-              onClick={handleExportICS}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white text-[#16322B] text-xs font-extrabold hover:bg-[#FAF8F4] shadow-sm"
-            >
-              <Download className="h-3.5 w-3.5 text-[#C85A32]" />
-              .ICS Calendar
-            </button>
-
-            <button
-              type="button"
-              onClick={handlePrintSheet}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-bold border border-white/20"
-            >
-              <Printer className="h-3.5 w-3.5" />
-              Print
-            </button>
-
-            <button
-              type="button"
-              onClick={actions.openTripWrapped}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#C85A32] hover:bg-[#B44F2A] text-white text-xs font-extrabold shadow-sm"
-            >
-              <Star className="h-3.5 w-3.5 fill-amber-300 text-amber-300" />
-              Wrapped
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* 2. REAL ZOOMABLE ROUTE LOOP MAP */}
-      {showRouteMap && (
-        <InteractiveMap
-          mode="route"
-          state={state}
-          onSelectPin={(cityId) => {
-            const firstDay = state.days.find((d) => d.cityId === cityId);
-            if (firstDay) actions.selectDayAndGoItinerary(firstDay.id);
-          }}
-        />
-      )}
-
-      {/* 3. DAY-1 ARRIVAL HUB ANCHOR + FLIGHT DELAY SHIELD */}
-      <div className="rounded-2xl bg-white border border-[#E7E1D6] p-4 sm:p-5 shadow-sm">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex items-start gap-3">
-            <div className="h-10 w-10 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center shrink-0">
-              {arrivalHubInfo.mode === 'Rail' ? (
-                <Train className="h-5 w-5 text-[#16322B]" />
-              ) : (
-                <Plane className="h-5 w-5 text-[#16322B]" />
-              )}
-            </div>
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900 text-[10px] font-extrabold uppercase">
-                  Day 1 Arrival Anchor
-                </span>
-                <span className="text-xs font-bold text-[#6B726E]">
-                  {state.arrivalHub.carrierRef}
-                </span>
-              </div>
-              <h3 className="text-base font-extrabold text-[#16322B] mt-1">
-                {arrivalHubInfo.name} ({arrivalHubInfo.code})
-              </h3>
-              <p className="text-xs text-[#6B726E] mt-0.5">
-                Lands <strong>{formatTime12(state.arrivalHub.landingTime)}</strong> · Customs (
-                {state.arrivalHub.customsMins}m) + Transfer ({state.arrivalHub.transferMins}m) →
-                City arrival ~<strong>{formatTime12(arrivalClearTime)}</strong> · Room Check-In{' '}
-                <strong>{formatTime12(state.arrivalHub.hotelCheckInTime)}</strong>
-              </p>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={actions.openAirportNav}
-              className="px-3 py-1.5 rounded-xl bg-[#16322B] text-white text-xs font-bold hover:bg-[#1E443B]"
-            >
-              Terminal Map & Baggage
-            </button>
-            <button
-              type="button"
-              onClick={actions.openFlightDelayShield}
-              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-rose-50 border border-rose-300 text-rose-900 text-xs font-extrabold hover:bg-rose-100"
-            >
-              <ShieldAlert className="h-3.5 w-3.5" />
-              Flight Delayed? ({region.delayRightsDefault})
-            </button>
-            <button
-              type="button"
-              onClick={actions.applyJetLagDay1}
-              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-xs font-bold hover:bg-amber-100"
-            >
-              <Sparkles className="h-3.5 w-3.5" />
-              Jet-Lag Day 1
-            </button>
-            <button
-              type="button"
-              onClick={() => actions.openHubEdit('arrival')}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-[#E7E1D6] bg-[#FAF8F4] text-xs font-bold text-[#16322B]"
-            >
-              <Edit3 className="h-3.5 w-3.5" />
-              Edit
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* 4. DYNAMIC CITY ROUTE BUILDER HEADER + AI OPTIMIZE ROUTE + ADD CITY */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      {/* Top Mode & Quick Actions Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm">
         <div>
-          <h3 className="text-sm font-extrabold text-[#16322B]">
-            Route Cities & Stays ({overnightCitiesCount} Overnight Destinations ·{' '}
-            {state.days.length} Days)
-          </h3>
-          <p className="text-[11px] text-[#6B726E]">
-            Adjust nights, enter custom Airbnbs/B&Bs, reorder with ↑ / ↓, or let AI find the
-            shortest loop.
+          <div className="flex items-center gap-2 flex-wrap">
+            <h2 className="text-lg font-bold text-slate-900 dark:text-white">
+              {trip?.tripTitle || trip?.name || 'Your Itinerary'}
+            </h2>
+            {hostMode && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-300 text-[11px] font-semibold">
+                <EyeOff className="h-3 w-3" />
+                Host Mode
+              </span>
+            )}
+          </div>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            {isEssential
+              ? 'Simple day-by-day plan with plain-English timing and 1-tap text sharing.'
+              : isVip
+              ? 'White-glove dossier view with chauffeur anchors, Lookbook PDF & Concierge tools.'
+              : 'Full Co-Pilot view with AI route optimization, solar timing & live map pins.'}
           </p>
         </div>
+
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => actions.optimizeTripRoute?.()}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#C85A32] to-amber-600 hover:from-[#B54E2A] hover:to-amber-700 text-white text-xs font-extrabold shadow-sm"
-            title="Find the mathematically shortest geographic driving loop from your arrival to departure hub"
+            onClick={handleSmsCopy}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 transition"
           >
-            <Route className="h-3.5 w-3.5" />
-            <span>AI Optimize Route</span>
+            {copiedDayIdx === activeDayIndex ? (
+              <>
+                <Check className="h-3.5 w-3.5 text-emerald-600" />
+                Plan Copied
+              </>
+            ) : (
+              <>
+                <MessageSquare className="h-3.5 w-3.5 text-teal-600" />
+                Text Today&apos;s Plan
+              </>
+            )}
           </button>
 
-          {actions.tripRouteUndo && (
+          {!isEssential && onOptimizeDay && canEdit && (
             <button
               type="button"
-              onClick={() => actions.undoTripRouteOptimize?.()}
-              className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl border border-[#E7E1D6] bg-white hover:border-[#16322B] text-xs font-extrabold text-[#16322B]"
+              onClick={() => onOptimizeDay(activeDayIndex)}
+              disabled={isOptimizing || activities.length < 2}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold disabled:opacity-45 transition"
             >
-              <Undo2 className="h-3.5 w-3.5 text-[#C85A32]" />
-              Undo
+              <Sparkles className={`h-3.5 w-3.5 ${isOptimizing ? 'animate-spin' : ''}`} />
+              {isOptimizing ? 'Optimizing...' : 'AI Optimize Route'}
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={() => setShowAddCity((v) => !v)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#16322B] hover:bg-[#1E443B] text-white text-xs font-extrabold shadow-sm"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            {showAddCity ? 'Close City Picker' : '+ Add Destination City'}
-          </button>
+          {isVip && onOpenVipBook && (
+            <button
+              type="button"
+              onClick={onOpenVipBook}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold transition"
+            >
+              <Crown className="h-3.5 w-3.5" />
+              Open VIP Book
+            </button>
+          )}
+
+          {isVip && onExportLookbookPdf && (
+            <button
+              type="button"
+              onClick={onExportLookbookPdf}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-amber-300 dark:border-amber-800 text-amber-800 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950/30 text-xs font-semibold transition"
+            >
+              <BookOpen className="h-3.5 w-3.5" />
+              Lookbook PDF
+            </button>
+          )}
+
+          {isVip && onOpenConciergeEmail && (
+            <button
+              type="button"
+              onClick={onOpenConciergeEmail}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold transition"
+            >
+              <Mail className="h-3.5 w-3.5" />
+              Concierge Email
+            </button>
+          )}
+
+          {onOpenTemplatesModal && canEdit && (
+            <button
+              type="button"
+              onClick={onOpenTemplatesModal}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition"
+            >
+              <Calendar className="h-3.5 w-3.5" />
+              Starter Trips
+            </button>
+          )}
         </div>
       </div>
 
-      {/* AI TRIP ROUTE OPTIMIZATION RESULT BANNER */}
-      {actions.tripRouteBanner && (
-        <div
-          className={`rounded-2xl border p-3.5 flex flex-wrap items-center justify-between gap-3 shadow-xs ${
-            actions.tripRouteBanner.alreadyOptimal
-              ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
-              : 'bg-amber-50 border-amber-300 text-amber-950'
-          }`}
-        >
-          <div className="flex items-start gap-2.5 flex-1 min-w-[220px]">
-            <CheckCircle2
-              className={`h-4 w-4 shrink-0 mt-0.5 ${
-                actions.tripRouteBanner.alreadyOptimal ? 'text-emerald-600' : 'text-[#C85A32]'
-              }`}
-            />
-            <div className="space-y-0.5 text-xs">
-              <div className="font-extrabold">
-                {actions.tripRouteBanner.alreadyOptimal
-                  ? `AI Route Check: Already Optimal (~${actions.tripRouteBanner.afterMiles} mi total loop)`
-                  : `AI Optimized Trip Loop — Saved ${actions.tripRouteBanner.savedMiles} mi (~${actions.tripRouteBanner.savedMins} mins driving)!`}
-              </div>
-              <div className="text-[11px] opacity-90">
-                {actions.tripRouteBanner.alreadyOptimal
-                  ? `Current sequence (${actions.tripRouteBanner.routeNames.join(
-                      ' → '
-                    )}) is the shortest geographic loop between ${arrivalHubInfo.code} and ${
-                      departureHubInfo.code
-                    }.`
-                  : `Shortened from ~${actions.tripRouteBanner.beforeMiles} mi → ~${
-                      actions.tripRouteBanner.afterMiles
-                    } mi (${actions.tripRouteBanner.routeNames.join(
-                      ' → '
-                    )}) and recalibrated all itinerary dates.`}
-              </div>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 shrink-0">
-            {actions.tripRouteUndo && !actions.tripRouteBanner.alreadyOptimal && (
-              <button
-                type="button"
-                onClick={() => actions.undoTripRouteOptimize?.()}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white border border-amber-300 hover:border-[#16322B] text-xs font-extrabold text-[#16322B]"
-              >
-                <Undo2 className="h-3.5 w-3.5" /> Undo
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => actions.clearTripRouteBanner?.()}
-              className="p-1.5 rounded-lg hover:bg-black/5 text-[#6B726E]"
-              aria-label="Dismiss route optimization banner"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </div>
+      {/* Group Dietary Safeguard Banner */}
+      {groupDietary.length > 0 && (
+        <div className="px-4 py-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 flex items-center gap-2 text-xs text-amber-900 dark:text-amber-200">
+          <Utensils className="h-4 w-4 text-amber-600 shrink-0" />
+          <span>
+            <strong>Group Dietary Safeguards Active:</strong> {groupDietary.join(', ')}
+          </span>
         </div>
       )}
 
-      {/* Expandable "+ Add Destination City" Panel */}
-      {showAddCity && (
-        <div className="rounded-2xl bg-white border-2 border-[#16322B]/30 p-4 shadow-sm space-y-3">
-          <div className="text-xs font-extrabold text-[#16322B]">
-            Quick-Add Curated Scotland Stops (auto-inserts a new Itinerary Day + Self-Contained
-            Map Pin):
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
-            {SCOTLAND_ADDABLE_CITIES.map((preset) => (
-              <button
-                key={preset.name}
-                type="button"
-                onClick={() => handleAddPresetCity(preset)}
-                className="text-left p-3 rounded-xl bg-[#FAF8F4] hover:bg-emerald-50/70 border border-[#E7E1D6] hover:border-[#16322B] transition space-y-1"
-              >
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-extrabold text-[#16322B]">{preset.name}</span>
-                  <span className="px-2 py-0.5 rounded-full bg-[#16322B] text-white text-[10px] font-extrabold">
-                    +1 Night
-                  </span>
-                </div>
-                <p className="text-[11px] text-[#6B726E] line-clamp-2">
-                  {preset.starterStop?.title || `Explore ${preset.name} highlights`}
-                </p>
-              </button>
-            ))}
-          </div>
-
-          <form
-            onSubmit={handleAddCustomCity}
-            className="pt-3 border-t border-[#E7E1D6] flex flex-wrap items-center gap-2"
-          >
-            <input
-              type="text"
-              value={customCityName}
-              onChange={(e) => setCustomCityName(e.target.value)}
-              placeholder="Or type any custom town (e.g., Pitlochry, Loch Lomond, Orkney)..."
-              className="flex-1 min-w-[200px] px-3 py-2 rounded-xl border border-[#E7E1D6] bg-[#FAF8F4] text-xs font-bold text-[#16322B]"
-            />
-            <select
-              value={customCityNights}
-              onChange={(e) => setCustomCityNights(Number(e.target.value))}
-              className="px-2.5 py-2 rounded-xl border border-[#E7E1D6] bg-[#FAF8F4] text-xs font-extrabold text-[#16322B]"
-            >
-              {[1, 2, 3, 4].map((n) => (
-                <option key={n} value={n}>
-                  {n} Night{n > 1 ? 's' : ''}
-                </option>
-              ))}
-            </select>
-            <button
-              type="submit"
-              className="px-3.5 py-2 rounded-xl bg-[#C85A32] hover:bg-[#B24D29] text-white text-xs font-extrabold"
-            >
-              + Add Custom City
-            </button>
-          </form>
-        </div>
-      )}
-
-      {/* 5. CITIES, DYNAMIC NIGHTS/REORDER, CUSTOM STAYS & PIT-STOP / EV RADAR */}
-      <div className="space-y-4">
-        {state.cities.map((cityObj, idx) => {
-          const hotel = getHotelById(cityObj.hotelId, state);
-          const hotelExtra = hotel ? pack.hotelExtraMeta?.[hotel.id] || hotel : null;
-          const loyalty = hotel
-            ? computeHotelLoyalty(hotel, cityObj.nights || 1, connectedMap)
-            : null;
-          const canUsePoints = Boolean(loyalty && loyalty.totalPoints > 0);
-          const cityDays = state.days.filter((d) => d.cityId === cityObj.id);
-          const nextLeg = (pack.drivingLegs || []).find(
-            (leg) =>
-              leg.fromCity === (cityObj.city || cityObj.name) &&
-              idx < state.cities.length - 1
-          );
-          const isLegExpanded = nextLeg && expandedLegId === nextLeg.id;
-          const evLeg = nextLeg ? pack.evLegRange?.[nextLeg.id] : null;
-          const isDepartureFinale = cityObj.nights === 0;
-          const canMoveUp = !isDepartureFinale && idx > 0;
-          const canMoveDown =
-            !isDepartureFinale &&
-            idx < state.cities.length - 1 &&
-            state.cities[idx + 1]?.nights > 0;
-
+      {/* Day Selector Pills */}
+      <div className="flex items-center gap-2 overflow-x-auto pb-1">
+        {days.map((day, idx) => {
+          const active = idx === activeDayIndex;
           return (
-            <div key={cityObj.id} className="space-y-3">
-              <div className="rounded-2xl bg-white border border-[#E7E1D6] p-4 sm:p-5 shadow-sm">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#16322B] text-white text-[11px] font-extrabold">
-                        <MapPin className="h-3 w-3" />
-                        Stop {idx + 1}: {cityObj.name}
-                      </span>
-
-                      {cityObj.nights > 0 ? (
-                        <>
-                          <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#FAF8F4] border border-[#E7E1D6] text-xs font-extrabold text-[#16322B]">
-                            <button
-                              type="button"
-                              onClick={() => actions.adjustCityNights(cityObj.id, -1)}
-                              disabled={cityObj.nights <= 1}
-                              className="p-0.5 rounded hover:bg-[#E7E1D6] disabled:opacity-35"
-                              title="Remove 1 night"
-                            >
-                              <Minus className="h-3 w-3" />
-                            </button>
-                            <span className="px-1">
-                              {cityObj.nights} Night{cityObj.nights > 1 ? 's' : ''}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => actions.adjustCityNights(cityObj.id, 1)}
-                              className="p-0.5 rounded hover:bg-[#E7E1D6]"
-                              title="Add 1 night"
-                            >
-                              <Plus className="h-3 w-3" />
-                            </button>
-                          </div>
-
-                          <div className="inline-flex items-center gap-1">
-                            <button
-                              type="button"
-                              disabled={!canMoveUp}
-                              onClick={() => actions.reorderCity?.(cityObj.id, 'up')}
-                              className="p-1 rounded-lg border border-[#E7E1D6] bg-[#FAF8F4] hover:border-[#16322B] text-[#16322B] disabled:opacity-30"
-                              title="Move destination earlier in route"
-                            >
-                              <ArrowUp className="h-3 w-3" />
-                            </button>
-                            <button
-                              type="button"
-                              disabled={!canMoveDown}
-                              onClick={() => actions.reorderCity?.(cityObj.id, 'down')}
-                              className="p-1 rounded-lg border border-[#E7E1D6] bg-[#FAF8F4] hover:border-[#16322B] text-[#16322B] disabled:opacity-30"
-                              title="Move destination later in route"
-                            >
-                              <ArrowDown className="h-3 w-3" />
-                            </button>
-                            {overnightCitiesCount > 1 && idx > 0 && (
-                              <button
-                                type="button"
-                                onClick={() => actions.removeCity?.(cityObj.id)}
-                                className="p-1 rounded-lg border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100"
-                                title="Remove destination from route"
-                              >
-                                <Trash2 className="h-3 w-3" />
-                              </button>
-                            )}
-                          </div>
-                        </>
-                      ) : (
-                        <span className="text-xs font-bold text-[#6B726E]">
-                          Departure Day Finale
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="flex flex-wrap gap-1.5 mt-2">
-                      {cityDays.map((d) => (
-                        <button
-                          key={d.id}
-                          type="button"
-                          onClick={() => actions.selectDayAndGoItinerary(d.id)}
-                          className="px-2.5 py-1 rounded-lg bg-[#FAF8F4] hover:bg-[#EFECE4] border border-[#E7E1D6] text-xs font-bold text-[#16322B]"
-                        >
-                          Day {d.dayNum} ({formatDateShort(d.date)}) · {d.stops.length} stops →
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-
-                {/* Hotel / Custom Airbnb & Loyalty Value Card */}
-                {cityObj.nights > 0 && hotel && loyalty && (
-                  <div className="mt-4 rounded-xl bg-[#FAF8F4] border border-[#E7E1D6] p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-                    <div className="space-y-1.5">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Hotel className="h-4 w-4 text-[#C85A32]" />
-                        <span className="text-sm font-extrabold text-[#16322B]">
-                          {hotel.name}
-                        </span>
-                        {hotel.isCustom && (
-                          <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-950 text-[10px] font-extrabold">
-                            Custom Stay · {hotel.loyaltyProgram}
-                          </span>
-                        )}
-                        <span className="text-[11px] font-bold text-[#6B726E]">
-                          · {hotel.neighborhood} · ★ {hotel.rating || 4.8}
-                        </span>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-2 text-xs">
-                        <span className="px-2 py-0.5 rounded-md bg-white border border-[#E7E1D6] font-bold text-[#16322B]">
-                          {formatMoney(loyalty.totalCash, state.currency)} cash (
-                          {formatMoney(hotel.nightlyUSD, state.currency)}/nt)
-                        </span>
-                        {canUsePoints && (
-                          <>
-                            <span className="text-[#6B726E]">or</span>
-                            <span className="px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 font-bold text-amber-900">
-                              {loyalty.totalPoints.toLocaleString()} pts ({loyalty.cpp}¢/pt ·{' '}
-                              {loyalty.verdict})
-                            </span>
-                          </>
-                        )}
-                        {hotel.perkValueUSD > 0 && (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 font-bold text-emerald-800">
-                            <Award className="h-3 w-3" />+
-                            {formatMoney(hotel.perkValueUSD, state.currency)}{' '}
-                            {hotel.loyaltyProgram} Perks
-                          </span>
-                        )}
-                      </div>
-
-                      {mobilityOn && hotel.accessibleReady && (
-                        <p className="text-[11px] text-sky-950 bg-sky-50 border border-sky-200 rounded-lg px-2 py-1 flex items-center gap-1.5">
-                          <Accessibility className="h-3.5 w-3.5 text-sky-700 shrink-0" />
-                          <span>
-                            <strong>Accessibility:</strong> {hotel.accessibleReady}
-                          </span>
-                        </p>
-                      )}
-                      {infantOn && hotel.babyReady && (
-                        <p className="text-[11px] text-amber-950 bg-amber-50/70 border border-amber-200 rounded-lg px-2 py-1 flex items-center gap-1.5">
-                          <Baby className="h-3.5 w-3.5 text-[#C85A32] shrink-0" />
-                          <span>
-                            <strong>{care.infant.name}:</strong> {hotel.babyReady}
-                          </span>
-                        </p>
-                      )}
-                      {petOn && hotelExtra?.petNote && (
-                        <p className="text-[11px] text-emerald-950 bg-emerald-50 border border-emerald-200 rounded-lg px-2 py-1 flex items-center gap-1.5">
-                          <Heart className="h-3.5 w-3.5 text-emerald-700 shrink-0" />
-                          <span>
-                            <strong>Pet-Friendly ({care.pet.petName}):</strong> {hotelExtra.petNote}
-                          </span>
-                        </p>
-                      )}
-                      {evOn && hotelExtra?.evNote && (
-                        <p className="text-[11px] text-teal-950 bg-teal-50 border border-teal-200 rounded-lg px-2 py-1 flex items-center gap-1.5">
-                          <BatteryCharging className="h-3.5 w-3.5 text-teal-700 shrink-0" />
-                          <span>
-                            <strong>Overnight EV Charging:</strong> {hotelExtra.evNote}
-                          </span>
-                        </p>
-                      )}
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2 shrink-0">
-                      {canUsePoints && (
-                        <button
-                          type="button"
-                          onClick={() => actions.toggleCityPayMode(cityObj.id)}
-                          className={`px-3 py-1.5 rounded-xl text-xs font-extrabold border transition ${
-                            cityObj.payMode === 'points'
-                              ? 'bg-[#16322B] text-white border-[#16322B]'
-                              : 'bg-white text-[#16322B] border-[#E7E1D6] hover:border-[#16322B]'
-                          }`}
-                        >
-                          {cityObj.payMode === 'points'
-                            ? 'Using Points ✓'
-                            : 'Paying Cash (Switch)'}
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => actions.openHotelSwap(cityObj.id)}
-                        className="px-3 py-1.5 rounded-xl bg-white border border-[#E7E1D6] hover:border-[#16322B] text-xs font-bold text-[#16322B]"
-                      >
-                        Swap / Custom Stay
-                      </button>
-                    </div>
-                  </div>
-                )}
+            <button
+              key={day.id || idx}
+              type="button"
+              onClick={() => onSelectDay?.(idx)}
+              className={`shrink-0 px-3.5 py-2 rounded-xl border text-left transition ${
+                active
+                  ? isVip
+                    ? 'bg-amber-600 border-amber-600 text-white shadow-sm'
+                    : 'bg-teal-600 border-teal-600 text-white shadow-sm'
+                  : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:border-teal-400'
+              }`}
+            >
+              <div className="text-[11px] font-bold uppercase tracking-wider opacity-85">
+                Day {day.dayNum || idx + 1}
               </div>
-
-              {/* Inter-City Driving Connector + Pit-Stop & EV Range Radar */}
-              {nextLeg && (
-                <div className="ml-4 sm:ml-8 border-l-2 border-dashed border-[#C85A32]/50 pl-4">
-                  <div className="rounded-xl bg-white border border-[#E7E1D6] overflow-hidden shadow-sm">
-                    <button
-                      type="button"
-                      onClick={() => setExpandedLegId(isLegExpanded ? null : nextLeg.id)}
-                      className="w-full px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 bg-[#FAF8F4]/70 hover:bg-[#FAF8F4] text-left"
-                    >
-                      <div className="flex flex-wrap items-center gap-2 text-xs">
-                        <Car className="h-4 w-4 text-[#C85A32]" />
-                        <span className="font-extrabold text-[#16322B]">
-                          {nextLeg.fromCity} → {nextLeg.toCity}
-                        </span>
-                        <span className="text-[#6B726E]">
-                          · {nextLeg.routeName} ({nextLeg.driveTime})
-                        </span>
-                        {evOn && evLeg && (
-                          <span className="px-2 py-0.5 rounded-full bg-teal-100 text-teal-950 text-[10px] font-extrabold">
-                            ⚡ Est. -{evLeg.estBatteryUsePct}% Battery
-                          </span>
-                        )}
-                      </div>
-                      <div className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[#C85A32]">
-                        <span>Scenic Pit-Stop Radar ({nextLeg.pitStops.length})</span>
-                        {isLegExpanded ? (
-                          <ChevronUp className="h-4 w-4" />
-                        ) : (
-                          <ChevronDown className="h-4 w-4" />
-                        )}
-                      </div>
-                    </button>
-
-                    {isLegExpanded && (
-                      <div className="p-3.5 border-t border-[#E7E1D6] space-y-3">
-                        {evOn && evLeg && (
-                          <div className="rounded-xl bg-teal-50 border border-teal-200 p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-teal-950">
-                            <div className="flex items-center gap-1.5 font-bold">
-                              <BatteryCharging className="h-4 w-4 text-teal-700" />
-                              <span>
-                                EV Range Check ({care.ev.vehicleModel}): Uses ~
-                                {evLeg.estBatteryUsePct}% battery ({evLeg.miles} mi) ·{' '}
-                                <strong>Recommended: {evLeg.recommendedCharger}</strong>
-                              </span>
-                            </div>
-                          </div>
-                        )}
-
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          {PIT_FILTERS.map((f) => (
-                            <button
-                              key={f}
-                              type="button"
-                              onClick={() => setPitFilter(f)}
-                              className={`px-2.5 py-1 rounded-full text-[11px] font-bold border ${
-                                pitFilter === f
-                                  ? 'bg-[#16322B] text-white border-[#16322B]'
-                                  : 'bg-[#FAF8F4] text-[#6B726E] border-[#E7E1D6]'
-                              }`}
-                            >
-                              {f === 'EV'
-                                ? '⚡ EV Chargers'
-                                : f === 'Coffee & Rest'
-                                ? '☕ Coffee & Restrooms'
-                                : f}
-                            </button>
-                          ))}
-                        </div>
-
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                          {nextLeg.pitStops
-                            .filter((p) => pitFilter === 'All' || p.type === pitFilter)
-                            .map((ps) => {
-                              const targetDay = state.days.find((d) => d.id === nextLeg.dayId);
-                              return (
-                                <div
-                                  key={ps.id}
-                                  className="rounded-xl border border-[#E7E1D6] bg-[#FAF8F4]/60 p-3 flex items-start justify-between gap-2"
-                                >
-                                  <div className="space-y-1">
-                                    <div className="flex flex-wrap items-center gap-1.5">
-                                      {renderPitIcon(ps.type)}
-                                      <span className="text-xs font-extrabold text-[#16322B]">
-                                        {ps.name}
-                                      </span>
-                                      {mobilityOn && ps.stepFree && (
-                                        <span className="px-1.5 py-0.5 rounded bg-sky-100 text-sky-900 text-[10px] font-bold">
-                                          ♿ Step-Free
-                                        </span>
-                                      )}
-                                    </div>
-                                    <p className="text-[11px] text-[#6B726E]">
-                                      {ps.durationMins}m stop · +{ps.detourMins}m off route ·{' '}
-                                      {ps.tags.join(' · ')}
-                                    </p>
-                                  </div>
-                                  <button
-                                    type="button"
-                                    onClick={() => actions.addPitStopToDay(nextLeg.dayId, ps)}
-                                    className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#16322B] hover:bg-[#1E443B] text-white text-[11px] font-bold"
-                                  >
-                                    <Plus className="h-3 w-3" />
-                                    Day {targetDay?.dayNum || ''}
-                                  </button>
-                                </div>
-                              );
-                            })}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
-            </div>
+              <div className="text-xs font-semibold truncate max-w-[140px]">
+                {day.city || 'Explore'}
+              </div>
+            </button>
           );
         })}
       </div>
 
-      {/* 6. DEPARTURE HUB ANCHOR + SMART MATCHED AIRPORT LOUNGES */}
-      <div className="rounded-2xl bg-white border border-[#E7E1D6] p-4 sm:p-5 shadow-sm space-y-4">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex items-start gap-3">
-            <div className="h-10 w-10 rounded-xl bg-rose-50 border border-rose-200 flex items-center justify-center shrink-0">
-              <Plane className="h-5 w-5 text-[#C85A32]" />
-            </div>
+      {/* Astronomical Solar & Golden Hour Bar (Hidden in Essential Mode) */}
+      {!isEssential && solarInfo && (
+        <div className="grid grid-cols-3 gap-2.5 p-3.5 rounded-2xl bg-gradient-to-r from-amber-50 via-orange-50/70 to-sky-50 dark:from-slate-900 dark:via-slate-900 dark:to-slate-800 border border-amber-200/70 dark:border-slate-800 text-xs">
+          <div className="flex items-center gap-2">
+            <Sunrise className="h-4 w-4 text-amber-600 shrink-0" />
             <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="px-2 py-0.5 rounded-full bg-rose-100 text-rose-900 text-[10px] font-extrabold uppercase">
-                  Final Day Departure Anchor
-                </span>
-                <span className="text-xs font-bold text-[#6B726E]">
-                  {state.departureHub.carrierRef}
-                </span>
-              </div>
-              <h3 className="text-base font-extrabold text-[#16322B] mt-1">
-                Depart {departureHubInfo.name} ({departureHubInfo.code})
-              </h3>
-              <p className="text-xs text-[#6B726E] mt-0.5 flex items-center gap-1.5 flex-wrap">
-                <Clock className="h-3.5 w-3.5 text-[#C85A32]" />
-                <span>
-                  Flight departs <strong>{formatTime12(state.departureHub.departureTime)}</strong> ·
-                  Check-in lock at <strong>{formatTime12(checkInReadyTime)}</strong> (
-                  {state.departureHub.checkInBufferMins}m buffer)
-                </span>
-              </p>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => actions.openHubEdit('departure')}
-            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-[#E7E1D6] bg-[#FAF8F4] text-xs font-bold text-[#16322B]"
-          >
-            <Edit3 className="h-3.5 w-3.5" />
-            Edit Departure
-          </button>
-        </div>
-
-        {departureLounges.length > 0 && (
-          <div className="pt-3 border-t border-[#E7E1D6] space-y-2">
-            <div className="text-xs font-extrabold text-[#16322B] flex items-center gap-1.5">
-              <Award className="h-4 w-4 text-amber-600" />
-              <span>
-                Smart Lounge Concierge at {departureHubInfo.code} (Matched to Your Connected Cards)
+              <span className="block text-[10px] uppercase text-slate-500">Sunrise</span>
+              <span className="font-bold text-slate-900 dark:text-white">
+                {solarInfo.sunrise}
               </span>
             </div>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
-              {departureLounges.map((lounge) => (
-                <div
-                  key={lounge.name}
-                  className={`rounded-xl border p-3 space-y-1 ${
-                    lounge.unlocked
-                      ? 'bg-emerald-50/50 border-emerald-300'
-                      : 'bg-[#FAF8F4] border-[#E7E1D6]'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-1">
-                    <span className="text-xs font-extrabold text-[#16322B]">{lounge.name}</span>
-                    {lounge.unlocked && (
-                      <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-emerald-600 text-white text-[9px] font-extrabold">
-                        <Check className="h-2.5 w-2.5" /> Unlocked
-                      </span>
-                    )}
-                  </div>
-                  <div className="text-[11px] font-bold text-[#C85A32]">{lounge.location}</div>
-                  <p className="text-[11px] text-[#6B726E]">{lounge.perks}</p>
-                  <div className="text-[10px] font-semibold text-emerald-900">
-                    {lounge.guestPolicy}
-                  </div>
-                </div>
-              ))}
+          </div>
+          <div className="flex items-center gap-2">
+            <Sun className="h-4 w-4 text-orange-500 shrink-0" />
+            <div>
+              <span className="block text-[10px] uppercase text-slate-500">Golden Hour</span>
+              <span className="font-bold text-slate-900 dark:text-white">
+                {solarInfo.goldenHour}
+              </span>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <Sunset className="h-4 w-4 text-indigo-500 shrink-0" />
+            <div>
+              <span className="block text-[10px] uppercase text-slate-500">Sunset</span>
+              <span className="font-bold text-slate-900 dark:text-white">
+                {solarInfo.sunset}
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Stay + VIP FBO / Chauffeur Anchor Cards */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex items-start justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <div className="h-9 w-9 rounded-xl bg-teal-50 dark:bg-teal-950/40 flex items-center justify-center text-teal-700 dark:text-teal-300 shrink-0">
+              <Building2 className="h-4 w-4" />
+            </div>
+            <div className="text-xs space-y-0.5">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                {isEssential ? 'Where You Are Staying' : 'Lodging Anchor'}
+              </span>
+              <p className="text-sm font-bold text-slate-900 dark:text-white">
+                {stay?.name || 'Select or Add Custom Stay'}
+              </p>
+              {stay?.neighborhood && (
+                <p className="text-slate-500 dark:text-slate-400">{stay.neighborhood}</p>
+              )}
+              {!hostMode && stay?.nightlyUSD > 0 && (
+                <p className="font-semibold text-teal-700 dark:text-teal-400">
+                  {fmt(stay.nightlyUSD)} / night
+                </p>
+              )}
+            </div>
+          </div>
+          {canEdit && onOpenStayModal && (
+            <button
+              type="button"
+              onClick={onOpenStayModal}
+              className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 shrink-0"
+            >
+              Swap / Custom
+            </button>
+          )}
+        </div>
+
+        {(isVip || arrHub.isPrivateAviation || arrHub.chauffeurName) && (
+          <div className="p-4 rounded-2xl bg-amber-50/50 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-900/60 flex items-start justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <div className="h-9 w-9 rounded-xl bg-amber-100 dark:bg-amber-900/50 flex items-center justify-center text-amber-700 dark:text-amber-300 shrink-0">
+                {arrHub.isPrivateAviation ? (
+                  <Plane className="h-4 w-4" />
+                ) : (
+                  <Car className="h-4 w-4" />
+                )}
+              </div>
+              <div className="text-xs space-y-0.5">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400">
+                  FBO, Chauffeur & VIP Greeter
+                </span>
+                <p className="text-sm font-bold text-slate-900 dark:text-white">
+                  {arrHub.fboName || arrHub.chauffeurName || arrHub.carrierRef || 'Arrival Transfer'}
+                </p>
+                {arrHub.vipGreeter && (
+                  <p className="text-slate-600 dark:text-slate-300">
+                    VIP Greeter: {arrHub.vipGreeter}
+                  </p>
+                )}
+                {arrHub.tailNumber && (
+                  <p className="font-mono text-[11px] text-amber-800 dark:text-amber-300">
+                    Tail: {arrHub.tailNumber}
+                  </p>
+                )}
+              </div>
             </div>
           </div>
         )}
       </div>
 
-      {/* 7. LUGGAGE SOLVER, CULTURAL BRIEFING & SPOKEN SCOTTISH PRONUNCIATION GUIDE */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        <div className="rounded-2xl bg-white border border-[#E7E1D6] overflow-hidden shadow-sm">
+      {/* Collapsible Interactive Map Slot */}
+      {mapSlot && (
+        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
           <button
             type="button"
-            onClick={() => setShowLuggage((v) => !v)}
-            className="w-full px-4 py-3.5 flex items-center justify-between gap-2 bg-[#FAF8F4] hover:bg-[#F3EFE6] text-left"
+            onClick={() => setShowMap((prev) => !prev)}
+            className="w-full px-4 py-3 flex items-center justify-between text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800/60 transition"
           >
-            <div className="flex items-center gap-2">
-              <Luggage className="h-4 w-4 text-[#C85A32] shrink-0" />
-              <div>
-                <div className="text-xs font-extrabold text-[#16322B]">
-                  Checkout Luggage Solver
-                </div>
-                <div className="text-[11px] text-[#6B726E]">
-                  11 AM checkout → 5:30 PM flight ({(pack.luggageSolvers || []).length} options)
-                </div>
-              </div>
-            </div>
-            {showLuggage ? (
-              <ChevronUp className="h-4 w-4 text-[#6B726E] shrink-0" />
-            ) : (
-              <ChevronDown className="h-4 w-4 text-[#6B726E] shrink-0" />
-            )}
+            <span className="inline-flex items-center gap-2">
+              <Navigation className="h-4 w-4 text-teal-600" />
+              {isEssential ? 'Route Map' : 'Interactive Route Map & Pins'}
+            </span>
+            {showMap ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
           </button>
+          {showMap && <div className="border-t border-slate-200 dark:border-slate-800">{mapSlot}</div>}
+        </div>
+      )}
 
-          {showLuggage && (
-            <div className="p-3.5 space-y-2 border-t border-[#E7E1D6]">
-              {(pack.luggageSolvers || []).map((opt) => (
-                <div
-                  key={opt.id}
-                  className="p-2.5 rounded-xl bg-[#FAF8F4]/70 border border-[#E7E1D6] flex items-start justify-between gap-2"
-                >
-                  <div className="space-y-0.5">
-                    <div className="text-xs font-extrabold text-[#16322B]">{opt.title}</div>
-                    <p className="text-[11px] text-[#6B726E]">{opt.detail}</p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      actions.addWalletItem({
-                        title: `Luggage Plan: ${opt.title}`,
-                        provider: opt.type,
-                        code: `BAG-${Math.floor(100 + Math.random() * 900)}`,
-                        status: 'Planned',
-                        costUSD: opt.costUSD,
-                      })
-                    }
-                    className="shrink-0 px-2 py-1 rounded-lg bg-[#16322B] text-white text-[10px] font-extrabold"
-                  >
-                    + Save
-                  </button>
-                </div>
-              ))}
-            </div>
+      {/* Day Schedule / Stops List */}
+      <div className="space-y-3">
+        <div className="flex items-center justify-between">
+          <div>
+            <h3 className="text-base font-bold text-slate-900 dark:text-white">
+              Day {currentDay.dayNum || activeDayIndex + 1}: {currentDay.city}
+            </h3>
+            {currentDay.date && (
+              <p className="text-xs text-slate-500 dark:text-slate-400">{currentDay.date}</p>
+            )}
+          </div>
+
+          {canEdit && onAddActivity && (
+            <button
+              type="button"
+              onClick={() => onAddActivity(activeDayIndex)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-semibold hover:opacity-90 transition"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Add Stop
+            </button>
           )}
         </div>
 
-        <div className="rounded-2xl bg-white border border-[#E7E1D6] overflow-hidden shadow-sm">
-          <button
-            type="button"
-            onClick={() => setShowEtiquette((v) => !v)}
-            className="w-full px-4 py-3.5 flex items-center justify-between gap-2 bg-[#FAF8F4] hover:bg-[#F3EFE6] text-left"
-          >
-            <div className="flex items-center gap-2">
-              <BookOpen className="h-4 w-4 text-[#C85A32] shrink-0" />
-              <div>
-                <div className="text-xs font-extrabold text-[#16322B]">
-                  {region.countryName} Driving & Culture Guide
-                </div>
-                <div className="text-[11px] text-[#6B726E]">
-                  Passing places, tipping, pubs & local laws
-                </div>
-              </div>
-            </div>
-            {showEtiquette ? (
-              <ChevronUp className="h-4 w-4 text-[#6B726E] shrink-0" />
-            ) : (
-              <ChevronDown className="h-4 w-4 text-[#6B726E] shrink-0" />
-            )}
-          </button>
+        {activities.length === 0 ? (
+          <div className="p-8 rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 text-center space-y-2">
+            <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">
+              No stops scheduled for this day yet.
+            </p>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Add your first stop or load one of the 3 Starter Scotland Templates.
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            {activities.map((item, idx) => {
+              const displayCost =
+                item.costOverride !== null && item.costOverride !== undefined
+                  ? item.costOverride
+                  : item.costUSD;
 
-          {showEtiquette && (
-            <div className="p-3.5 space-y-2 border-t border-[#E7E1D6]">
-              {(pack.etiquette || []).map((item) => (
+              return (
                 <div
-                  key={item.id}
-                  className="p-2.5 rounded-xl bg-[#FAF8F4]/70 border border-[#E7E1D6] space-y-1"
+                  key={item.id || idx}
+                  className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-teal-400/70 transition flex flex-col sm:flex-row sm:items-start justify-between gap-3"
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-extrabold text-[#16322B]">{item.title}</span>
-                    <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-950 text-[9px] font-extrabold">
-                      {item.badge}
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-[#6B726E] leading-relaxed">{item.tip}</p>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-
-        <div className="rounded-2xl bg-white border border-[#E7E1D6] overflow-hidden shadow-sm">
-          <button
-            type="button"
-            onClick={() => setShowPhrasebook((v) => !v)}
-            className="w-full px-4 py-3.5 flex items-center justify-between gap-2 bg-[#FAF8F4] hover:bg-[#F3EFE6] text-left"
-          >
-            <div className="flex items-center gap-2">
-              <Volume2 className="h-4 w-4 text-[#C85A32] shrink-0" />
-              <div>
-                <div className="text-xs font-extrabold text-[#16322B]">
-                  Spoken Scottish Pronunciation
-                </div>
-                <div className="text-[11px] text-[#6B726E]">
-                  Tap to hear Edinburgh, Sligachan, Ceilidh & Gaelic toasts
-                </div>
-              </div>
-            </div>
-            {showPhrasebook ? (
-              <ChevronUp className="h-4 w-4 text-[#6B726E] shrink-0" />
-            ) : (
-              <ChevronDown className="h-4 w-4 text-[#6B726E] shrink-0" />
-            )}
-          </button>
-
-          {showPhrasebook && (
-            <div className="p-3.5 space-y-2 border-t border-[#E7E1D6] max-h-80 overflow-y-auto">
-              {SCOTTISH_PHRASEBOOK.map((ph) => (
-                <div
-                  key={ph.id}
-                  className="p-2.5 rounded-xl bg-[#FAF8F4]/70 border border-[#E7E1D6] flex items-start justify-between gap-2"
-                >
-                  <div>
-                    <div className="text-xs font-extrabold text-[#16322B]">
-                      {ph.term}{' '}
-                      <span className="font-semibold text-[#C85A32]">({ph.phonetic})</span>
+                  <div className="flex items-start gap-3.5 min-w-0">
+                    <div className="px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-center shrink-0 min-w-[68px]">
+                      <div className="text-xs font-bold text-slate-900 dark:text-white flex items-center justify-center gap-1">
+                        <Clock className="h-3 w-3 text-teal-600" />
+                        {item.time || item.startTime || 'Flex'}
+                      </div>
+                      {!isEssential && item.durationMins && (
+                        <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                          {item.durationMins}m
+                        </div>
+                      )}
                     </div>
-                    <div className="text-[11px] text-[#6B726E]">{ph.meaning}</div>
+
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+                          {item.title || item.name || 'Planned Stop'}
+                        </h4>
+                        {item.category && (
+                          <span className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-[10px] font-semibold text-slate-600 dark:text-slate-300">
+                            {item.category}
+                          </span>
+                        )}
+                        {!hostMode && displayCost > 0 && (
+                          <span className="px-2 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/40 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                            {fmt(displayCost)}
+                          </span>
+                        )}
+                      </div>
+
+                      {item.location && (
+                        <p className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1">
+                          <MapPin className="h-3.5 w-3.5 shrink-0" />
+                          {item.location}
+                        </p>
+                      )}
+
+                      {(item.notes || item.note) && (
+                        <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                          {item.notes || item.note}
+                        </p>
+                      )}
+
+                      {!isEssential && item.confirmationRef && (
+                        <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 flex items-center gap-1">
+                          <FileText className="h-3 w-3" />
+                          Ref: {item.confirmationRef}
+                        </p>
+                      )}
+
+                      {isVip && item.vipNote && (
+                        <div className="mt-1.5 px-3 py-1.5 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/60 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-1.5">
+                          <Crown className="h-3.5 w-3.5 text-amber-600 shrink-0 mt-0.5" />
+                          <span>{item.vipNote}</span>
+                        </div>
+                      )}
+                    </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => handleSpeak(ph)}
-                    className={`shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-extrabold transition ${
-                      speakingId === ph.id
-                        ? 'bg-[#C85A32] text-white'
-                        : 'bg-[#16322B] hover:bg-[#1E443B] text-white'
-                    }`}
-                    title={`Hear pronunciation of ${ph.term}`}
-                  >
-                    <Volume2 className="h-3 w-3" />
-                    {speakingId === ph.id ? 'Speaking' : 'Hear'}
-                  </button>
+
+                  {canEdit && (
+                    <div className="flex items-center gap-1.5 shrink-0 self-end sm:self-start">
+                      <button
+                        type="button"
+                        onClick={() => onEditActivity?.(activeDayIndex, item)}
+                        aria-label={`Edit ${item.title}`}
+                        className="p-2 rounded-lg text-slate-500 hover:text-teal-700 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+                      >
+                        <Edit3 className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onDeleteActivity?.(activeDayIndex, item.id)}
+                        aria-label={`Delete ${item.title}`}
+                        className="p-2 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
+                  )}
                 </div>
-              ))}
-            </div>
-          )}
-        </div>
+              );
+            })}
+          </div>
+        )}
       </div>
     </div>
   );
 }
+
+export default TripTab;

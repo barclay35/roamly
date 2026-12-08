@@ -1,11 +1,11 @@
 // ============================================================================
-// Roamly v35.6 — Ultimate Co-Pilot & Luxury Concierge Modals (Region-Aware):
-// 1. Offline Safety, Medical & Emergency Vault (Custom Stays + regionProfile)
+// Roamly v35.8 — Ultimate Co-Pilot & White-Glove Concierge Modals:
+// 1. Offline Safety, Medical, Private Insurance & Medevac/Card Concierge Vault
 // 2. Translated Full-Screen Chef Allergy Card (Dark-Mode Safe High Contrast)
 // 3. Flight Delay & Passenger Rights Shield (UK261 / EU261 / US DOT)
 // 4. Pocket Currency & Local Tipping Calculator (8 Global Currencies)
 // 5. "We Have 45 Free Mins" Serendipity Gem Picker
-// 6. Post-Trip Memory Journal & Shareable "Roamly Trip Wrapped" Recap Card
+// 6. Post-Trip Memory Journal & Shareable "Roamly Trip Wrapped" (Host-Mode Aware)
 // File: src/modals/UltimateCoPilotModals.jsx
 // ============================================================================
 
@@ -30,6 +30,7 @@ import {
   Check,
   Printer,
   AlertTriangle,
+  Lock,
 } from 'lucide-react';
 import {
   SUPPORTED_CURRENCIES,
@@ -52,27 +53,29 @@ import { computeTripBudget } from '../engines/loyaltyBudget';
 import { ModalShell } from '../components/UiPrimitives';
 
 // ----------------------------------------------------------------------------
-// 1. OFFLINE SAFETY, MEDICAL & EMERGENCY VAULT MODAL
+// 1. OFFLINE SAFETY, MEDICAL & WHITE-GLOVE MEDEVAC / CONCIERGE VAULT
 // ----------------------------------------------------------------------------
 export function EmergencyVaultModal({
   open,
   onClose,
   state,
   onUpdateInsurance,
+  onUpdateVipProtection,
 }) {
   const pack = getDestinationPack(state?.destinationId || 'scotland');
   const region = getRegionProfile(state);
   const vaultKeys = Object.keys(pack.emergencyVault || {});
   const [selectedCity, setSelectedCity] = useState(vaultKeys[0] || region.defaultCity);
+  const [editingIns, setEditingIns] = useState(false);
+  const [editingVip, setEditingVip] = useState(false);
 
   const care = state.careAddOns || {};
   const ins = state.insuranceInfo || {};
+  const vip = state.vipProtection || {};
   const cityInfo =
     pack.emergencyVault?.[selectedCity] ||
     pack.emergencyVault?.[vaultKeys[0]] ||
     {};
-
-  const [editingIns, setEditingIns] = useState(false);
 
   const handleDownloadOffline = () => {
     const mergedHotelsById = Object.fromEntries(
@@ -85,8 +88,8 @@ export function EmergencyVaultModal({
     <ModalShell
       open={open}
       onClose={onClose}
-      title="Offline Safety, Medical & Emergency Vault"
-      subtitle={`Zero-signal protection for ${region.countryName} — emergency numbers, urgent care & policy details`}
+      title="Offline Safety, Medical & White-Glove Protection Vault"
+      subtitle={`Zero-signal protection for ${region.countryName} · Personal policy & medevac data stays strictly private`}
       maxWidth="max-w-2xl"
     >
       <div className="space-y-4">
@@ -112,6 +115,15 @@ export function EmergencyVaultModal({
             <Download className="h-3.5 w-3.5" />
             Download Offline Sheet (.html)
           </button>
+        </div>
+
+        {/* Privacy Assurance Strip */}
+        <div className="rounded-xl bg-emerald-50/70 border border-emerald-200 px-3 py-2 flex items-center gap-2 text-[11px] font-bold text-emerald-950">
+          <Lock className="h-3.5 w-3.5 text-emerald-700 shrink-0" />
+          <span>
+            Private Vault: Insurance, Medevac & Card Concierge details save strictly to your
+            personal account and are never copied into shared group trips or share links.
+          </span>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
@@ -194,6 +206,144 @@ export function EmergencyVaultModal({
           </div>
         </div>
 
+        {/* WHITE-GLOVE PROTECTION CARD (MEDEVAC, CARD CONCIERGE & PRIVATE ADVISOR) */}
+        <div className="rounded-2xl bg-amber-50/40 border border-amber-200 p-4 space-y-2.5">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-extrabold text-[#16322B] flex items-center gap-1.5">
+              <Award className="h-4 w-4 text-[#C85A32]" />
+              White-Glove Medevac, Card Concierge & Advisor Lines
+            </span>
+            <button
+              type="button"
+              onClick={() => setEditingVip((v) => !v)}
+              className="text-xs font-extrabold text-[#C85A32] hover:underline"
+            >
+              {editingVip ? 'Done' : 'Edit VIP Lines'}
+            </button>
+          </div>
+
+          {editingVip ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+              <label className="space-y-1 font-bold text-[#6B726E]">
+                <span>Medevac Provider (Medjet / Global Rescue)</span>
+                <input
+                  type="text"
+                  value={vip.medevacProvider || ''}
+                  onChange={(e) =>
+                    onUpdateVipProtection?.({ medevacProvider: e.target.value })
+                  }
+                  placeholder="e.g., MedjetHorizon"
+                  className="w-full px-2.5 py-1.5 rounded-lg border border-[#E7E1D6] bg-white text-[#16322B]"
+                />
+              </label>
+              <label className="space-y-1 font-bold text-[#6B726E]">
+                <span>Medevac Member ID</span>
+                <input
+                  type="text"
+                  value={vip.medevacMemberId || ''}
+                  onChange={(e) =>
+                    onUpdateVipProtection?.({ medevacMemberId: e.target.value })
+                  }
+                  placeholder="e.g., MJ-448219"
+                  className="w-full px-2.5 py-1.5 rounded-lg border border-[#E7E1D6] bg-white font-mono text-[#16322B]"
+                />
+              </label>
+              <label className="space-y-1 font-bold text-[#6B726E]">
+                <span>Medevac 24/7 Global Ops Line</span>
+                <input
+                  type="text"
+                  value={vip.medevacHotline || ''}
+                  onChange={(e) =>
+                    onUpdateVipProtection?.({ medevacHotline: e.target.value })
+                  }
+                  placeholder="e.g., +1-205-595-6626"
+                  className="w-full px-2.5 py-1.5 rounded-lg border border-[#E7E1D6] bg-white text-[#16322B]"
+                />
+              </label>
+              <label className="space-y-1 font-bold text-[#6B726E]">
+                <span>Credit Card Concierge (Amex / Chase)</span>
+                <input
+                  type="text"
+                  value={vip.cardConciergeName || ''}
+                  onChange={(e) =>
+                    onUpdateVipProtection?.({ cardConciergeName: e.target.value })
+                  }
+                  placeholder="e.g., Amex Centurion / Platinum"
+                  className="w-full px-2.5 py-1.5 rounded-lg border border-[#E7E1D6] bg-white text-[#16322B]"
+                />
+              </label>
+              <label className="space-y-1 font-bold text-[#6B726E]">
+                <span>Card Concierge Direct Phone</span>
+                <input
+                  type="text"
+                  value={vip.cardConciergePhone || ''}
+                  onChange={(e) =>
+                    onUpdateVipProtection?.({ cardConciergePhone: e.target.value })
+                  }
+                  placeholder="e.g., +1-800-525-3355"
+                  className="w-full px-2.5 py-1.5 rounded-lg border border-[#E7E1D6] bg-white text-[#16322B]"
+                />
+              </label>
+              <label className="space-y-1 font-bold text-[#6B726E]">
+                <span>Private Travel Advisor Name</span>
+                <input
+                  type="text"
+                  value={vip.advisorName || ''}
+                  onChange={(e) =>
+                    onUpdateVipProtection?.({ advisorName: e.target.value })
+                  }
+                  placeholder="e.g., Highland Bespoke Desk"
+                  className="w-full px-2.5 py-1.5 rounded-lg border border-[#E7E1D6] bg-white text-[#16322B]"
+                />
+              </label>
+              <label className="sm:col-span-2 space-y-1 font-bold text-[#6B726E]">
+                <span>Private Advisor 24/7 WhatsApp / Email</span>
+                <input
+                  type="text"
+                  value={vip.advisorContact || ''}
+                  onChange={(e) =>
+                    onUpdateVipProtection?.({ advisorContact: e.target.value })
+                  }
+                  placeholder="e.g., +44 7700 900123 · concierge@agency.com"
+                  className="w-full px-2.5 py-1.5 rounded-lg border border-[#E7E1D6] bg-white text-[#16322B]"
+                />
+              </label>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+              <div>
+                <span className="text-[#6B726E]">Medevac:</span>{' '}
+                <strong>
+                  {vip.medevacProvider
+                    ? `${vip.medevacProvider} (${vip.medevacMemberId || 'On file'})`
+                    : 'Not entered'}
+                </strong>
+              </div>
+              <div>
+                <span className="text-[#6B726E]">Medevac Hotline:</span>{' '}
+                <strong>{vip.medevacHotline || 'Not entered'}</strong>
+              </div>
+              <div>
+                <span className="text-[#6B726E]">Card Concierge:</span>{' '}
+                <strong>
+                  {vip.cardConciergeName
+                    ? `${vip.cardConciergeName} · ${vip.cardConciergePhone || ''}`
+                    : 'Not entered'}
+                </strong>
+              </div>
+              <div>
+                <span className="text-[#6B726E]">Private Advisor:</span>{' '}
+                <strong>
+                  {vip.advisorName
+                    ? `${vip.advisorName} (${vip.advisorContact || ''})`
+                    : 'Not entered'}
+                </strong>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Standard Travel Insurance & Home Contact Card */}
         <div className="rounded-2xl bg-white border border-[#E7E1D6] p-4 space-y-2.5">
           <div className="flex items-center justify-between">
             <span className="text-xs font-extrabold text-[#16322B]">
@@ -342,7 +492,6 @@ export function ChefAllergyCardModal({ open, onClose, state, onChangeLanguage })
           ))}
         </div>
 
-        {/* High-Contrast Chef Display Card (Protected with rp-keep-light in Dark Mode) */}
         <div className="rp-keep-light rounded-2xl bg-white border-4 border-rose-600 p-5 sm:p-6 shadow-md space-y-4">
           <div className="flex items-center gap-2 text-rose-700 font-black text-base sm:text-lg tracking-tight">
             <AlertTriangle className="h-6 w-6 shrink-0" />
@@ -731,9 +880,11 @@ export function SerendipityModal({ open, onClose, day, state, currency, onAddGem
                 <span className="text-[11px] font-bold text-[#6B726E] inline-flex items-center gap-1">
                   <Clock className="h-3 w-3" /> {gem.walkMins}m away · {gem.durationMins}m visit
                 </span>
-                <span className="text-[11px] font-extrabold text-emerald-800">
-                  {gem.costUSD > 0 ? formatMoney(gem.costUSD, currency) : 'Free'}
-                </span>
+                {!state?.hostHideCosts && (
+                  <span className="text-[11px] font-extrabold text-emerald-800">
+                    {gem.costUSD > 0 ? formatMoney(gem.costUSD, currency) : 'Free'}
+                  </span>
+                )}
               </div>
               <h4 className="text-sm font-extrabold text-[#16322B]">{gem.name}</h4>
               <p className="text-xs text-[#6B726E]">{gem.note}</p>
@@ -757,12 +908,13 @@ export function SerendipityModal({ open, onClose, day, state, currency, onAddGem
 }
 
 // ----------------------------------------------------------------------------
-// 6. POST-TRIP MEMORY JOURNAL & SHAREABLE "ROAMLY TRIP WRAPPED" RECAP CARD
+// 6. POST-TRIP MEMORY JOURNAL & SHAREABLE "ROAMLY TRIP WRAPPED" (Host-Mode Aware)
 // ----------------------------------------------------------------------------
-export function TripWrappedModal({ open, onClose, state }) {
+export function TripWrappedModal({ open, onClose, state, hideCosts = false }) {
   const [copied, setCopied] = useState(false);
   const budget = useMemo(() => computeTripBudget(state), [state]);
   const region = getRegionProfile(state);
+  const effectiveHideCosts = Boolean(hideCosts || state.hostHideCosts);
 
   const stats = useMemo(() => {
     const citiesCount = (state.cities || []).filter((c) => c.nights > 0).length;
@@ -796,16 +948,19 @@ export function TripWrappedModal({ open, onClose, state }) {
 
   const handleCopyRecap = () => {
     const topMem = stats.memoriesList[0];
-    const summary = `✨ ${state.tripTitle} — Roamly Trip Wrapped\n📅 ${state.days.length} Days · ${
-      stats.citiesCount
-    } Regions · ~${stats.milesDriven} mi · ${stats.totalStops} stops\n🏆 Points Redeemed: ${budget.totalPointsBurned.toLocaleString()} pts (saved ${formatMoney(
-      budget.cashSavedByPointsUSD,
-      state.currency
-    )} + ${formatMoney(budget.totalPerkValueUSD, state.currency)} perks)\n${
-      topMem ? `⭐ Top Memory: ${topMem.title} — "${topMem.note}"` : ''
-    }`;
+    const lines = [
+      `✨ ${state.tripTitle} — Roamly Trip Wrapped`,
+      `📅 ${state.days.length} Days · ${stats.citiesCount} Regions · ~${stats.milesDriven} mi · ${stats.totalStops} stops`,
+      !effectiveHideCosts
+        ? `🏆 Points Redeemed: ${budget.totalPointsBurned.toLocaleString()} pts (saved ${formatMoney(
+            budget.cashSavedByPointsUSD,
+            state.currency
+          )} + ${formatMoney(budget.totalPerkValueUSD, state.currency)} perks)`
+        : null,
+      topMem ? `⭐ Top Memory: ${topMem.title} — "${topMem.note}"` : null,
+    ].filter(Boolean);
     try {
-      navigator.clipboard?.writeText(summary);
+      navigator.clipboard?.writeText(lines.join('\n'));
     } catch (_err) {
       // ignore restricted clipboard
     }
@@ -838,7 +993,11 @@ export function TripWrappedModal({ open, onClose, state }) {
             <Award className="h-9 w-9 text-amber-300 shrink-0" />
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+          <div
+            className={`grid grid-cols-2 ${
+              effectiveHideCosts ? 'sm:grid-cols-2' : 'sm:grid-cols-4'
+            } gap-2.5`}
+          >
             <div className="rounded-xl bg-white/10 backdrop-blur-xs p-3">
               <div className="text-[10px] uppercase font-bold text-emerald-200">Est. Miles</div>
               <div className="text-lg font-black">{stats.milesDriven} mi</div>
@@ -847,18 +1006,27 @@ export function TripWrappedModal({ open, onClose, state }) {
               <div className="text-[10px] uppercase font-bold text-emerald-200">Stops Planned</div>
               <div className="text-lg font-black">{stats.totalStops}</div>
             </div>
-            <div className="rounded-xl bg-white/10 backdrop-blur-xs p-3">
-              <div className="text-[10px] uppercase font-bold text-emerald-200">Cash Saved</div>
-              <div className="text-lg font-black">
-                {formatMoney(budget.cashSavedByPointsUSD + budget.totalPerkValueUSD, state.currency)}
-              </div>
-            </div>
-            <div className="rounded-xl bg-white/10 backdrop-blur-xs p-3">
-              <div className="text-[10px] uppercase font-bold text-emerald-200">Est. Cash Total</div>
-              <div className="text-lg font-black">
-                {formatMoney(budget.totalEstimatedCashUSD, state.currency)}
-              </div>
-            </div>
+            {!effectiveHideCosts && (
+              <>
+                <div className="rounded-xl bg-white/10 backdrop-blur-xs p-3">
+                  <div className="text-[10px] uppercase font-bold text-emerald-200">Cash Saved</div>
+                  <div className="text-lg font-black">
+                    {formatMoney(
+                      budget.cashSavedByPointsUSD + budget.totalPerkValueUSD,
+                      state.currency
+                    )}
+                  </div>
+                </div>
+                <div className="rounded-xl bg-white/10 backdrop-blur-xs p-3">
+                  <div className="text-[10px] uppercase font-bold text-emerald-200">
+                    Est. Cash Total
+                  </div>
+                  <div className="text-lg font-black">
+                    {formatMoney(budget.totalEstimatedCashUSD, state.currency)}
+                  </div>
+                </div>
+              </>
+            )}
           </div>
         </div>
 

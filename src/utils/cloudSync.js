@@ -1,7 +1,10 @@
 // ============================================================================
-// Roamly v35.7 — Secret-Free Environment Config, Portable Account-Level
-// Traveler Profiles (Save, Transfer & Auto-Connect to Invited Itineraries),
-// Unguessable Invite Codes (ROAM-XXXX-XXXX) & Real-Time Cloud Sync
+// Roamly v35.8 — Privacy-Hardened Auth & Cloud Sync Engine
+// • Strips sensitive PII (email, ktn, passportExpiry, insuranceInfo) before
+//   writing to shared `trips/{tripId}` documents!
+// • Stores private travel docs & VIP protection strictly inside `users/{uid}`
+// • Email Verification, Revoke/Rotate Invite Code, Remove Collaborator,
+//   Editor vs. Viewer Roles, Host Mode (`hostHideCosts`) & 1-Click Delete Account
 // File: src/utils/cloudSync.js
 // ============================================================================
 
@@ -14,6 +17,8 @@ import {
   createUserWithEmailAndPassword,
   updateProfile,
   sendPasswordResetEmail,
+  sendEmailVerification,
+  deleteUser,
   signOut,
   onAuthStateChanged,
 } from 'firebase/auth';
@@ -27,10 +32,6 @@ import {
   arrayUnion,
 } from 'firebase/firestore';
 
-// ----------------------------------------------------------------------------
-// Loaded safely from Vercel Environment Variables (or local .env.local).
-// Zero keys are ever stored in GitHub source code!
-// ----------------------------------------------------------------------------
 const env = (typeof import.meta !== 'undefined' && import.meta.env) || {};
 
 export const FIREBASE_CONFIG = {
@@ -42,7 +43,6 @@ export const FIREBASE_CONFIG = {
   appId: env.VITE_FIREBASE_APP_ID || '',
 };
 
-// Unique per-tab ID so real-time cloud echoes never overwrite local typing
 export const LOCAL_SESSION_ID = `sess_${Math.random().toString(36).slice(2, 10)}_${Date.now()}`;
 
 export const isCloudConfigured = () =>
@@ -68,6 +68,44 @@ const getServices = () => {
 
 const sanitizeForFirestore = (obj) => JSON.parse(JSON.stringify(obj));
 
+/**
+ * PRIVACY GUARD: Strips sensitive personal PII (`email`, `ktn`, `passportExpiry`,
+ * `insuranceInfo`, `vipProtection`) from shared `trips/{tripId}` documents so
+ * collaborators never see another traveler's personal IDs or policy numbers!
+ */
+export const stripPiiForSharedTrip = (tripState = {}) => {
+  const clean = sanitizeForFirestore(tripState);
+  if (Array.isArray(clean.travelers)) {
+    clean.travelers = clean.travelers.map((t) => {
+      const {
+        email: _email,
+        ktn: _ktn,
+        passportExpiry: _exp,
+        ...safeTraveler
+      } = t;
+      return safeTraveler;
+    });
+  }
+  // Keep personal insurance & private medevac cards out of shared trip documents
+  clean.insuranceInfo = {
+    provider: '',
+    policyNumber: '',
+    hotline: '',
+    emergencyContact: '',
+    medicalNotes: '',
+  };
+  clean.vipProtection = {
+    medevacProvider: '',
+    medevacMemberId: '',
+    medevacHotline: '',
+    cardConciergeName: '',
+    cardConciergePhone: '',
+    advisorName: '',
+    advisorContact: '',
+  };
+  return clean;
+};
+
 const formatFirebaseUser = (u) => {
   if (!u) return null;
   const fallbackName = u.email ? u.email.split('@')[0] : 'Roamly Traveler';
@@ -76,6 +114,7 @@ const formatFirebaseUser = (u) => {
     displayName: u.displayName || fallbackName,
     email: u.email || '',
     photoURL: u.photoURL || '',
+    emailVerified: Boolean(u.emailVerified),
     provider: u.providerData?.[0]?.providerId || 'password',
   };
 };
@@ -100,12 +139,14 @@ const friendlyAuthError = (err) => {
   if (code === 'auth/popup-closed-by-user') {
     return 'Google sign-in popup was closed before finishing.';
   }
+  if (code === 'auth/requires-recent-login') {
+    return 'For your security, please sign out and sign back in right before deleting your account.';
+  }
   return err?.message || 'Authentication could not be completed.';
 };
 
 /**
- * Generates a cryptographically strong, unguessable 8-character invite code
- * (e.g., "ROAM-7K2P-9M4X" -> >1.09 trillion combinations).
+ * Cryptographically strong 8-character invite code (>1.09 trillion combinations).
  */
 export const generateTripInviteCode = () => {
   const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -132,9 +173,11 @@ export const normalizeTripCode = (raw = '') =>
     .toUpperCase()
     .replace(/[^A-Z0-9-]/g, '');
 
-export const buildCloudInviteUrl = (tripId) => {
+export const buildCloudInviteUrl = (tripId, opts = {}) => {
   const base = `${window.location.origin}${window.location.pathname}`;
-  return `${base}?trip=${encodeURIComponent(tripId)}`;
+  const params = new URLSearchParams({ trip: tripId });
+  if (opts.vipView) params.set('view', 'vip');
+  return `${base}?${params.toString()}`;
 };
 
 export const readCloudTripCodeFromUrl = () => {
@@ -147,8 +190,19 @@ export const readCloudTripCodeFromUrl = () => {
   }
 };
 
+export const readRequestedViewFromUrl = () => {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const v = params.get('view');
+    if (v === 'vip' || v === 'essential' || v === 'copilot') return v;
+    return null;
+  } catch (_err) {
+    return null;
+  }
+};
+
 // ----------------------------------------------------------------------------
-// PORTABLE TRAVELER PROFILE TRANSFER (ENCODE / DECODE / CONNECT TO ITINERARY)
+// PORTABLE TRAVELER PROFILE TRANSFER (ZERO PII IN TRANSFER CODES!)
 // ----------------------------------------------------------------------------
 const utf8ToBase64Url = (str) => {
   const bytes = new TextEncoder().encode(str);
@@ -176,6 +230,7 @@ export const normalizePortableProfile = (raw = {}, user = null) => {
   return {
     name,
     role: raw?.role || 'Traveler',
+    interfaceMode: raw?.interfaceMode || 'copilot', // 'essential' | 'copilot' | 'vip'
     pace: raw?.pace || 'Balanced',
     rhythm: raw?.rhythm || 'Mid-Morning',
     budgetTier: raw?.budgetTier || 'Upscale',
@@ -195,22 +250,16 @@ export const normalizePortableProfile = (raw = {}, user = null) => {
       String(raw?.styleSummary || '').trim() ||
       `${raw?.pace || 'Balanced'} ${(raw?.rhythm || 'Mid-Morning').toLowerCase()} traveler.`,
     seatPref: raw?.seatPref || 'Window',
-    passportExpiry: raw?.passportExpiry || '',
-    ktn: raw?.ktn || '',
-    etaStatus: raw?.etaStatus || 'Not Applied',
     updatedAt: raw?.updatedAt || new Date().toISOString(),
   };
 };
 
-/**
- * Encodes a Traveler Profile into a compact, transferable token ("ROAMLY-PROFILE:...")
- * so users can move their profile between accounts or share it into any trip.
- */
 export const encodePortableProfile = (profile) => {
   const clean = normalizePortableProfile(profile);
   const payload = {
-    v: 1,
+    v: 2,
     name: clean.name,
+    interfaceMode: clean.interfaceMode,
     pace: clean.pace,
     rhythm: clean.rhythm,
     budgetTier: clean.budgetTier,
@@ -223,9 +272,6 @@ export const encodePortableProfile = (profile) => {
   return `ROAMLY-PROFILE:${utf8ToBase64Url(JSON.stringify(payload))}`;
 };
 
-/**
- * Decodes either a "ROAMLY-PROFILE:..." transfer token or raw profile JSON.
- */
 export const decodePortableProfile = (rawInput = '') => {
   const text = String(rawInput || '').trim();
   if (!text) return null;
@@ -245,11 +291,6 @@ export const decodePortableProfile = (rawInput = '') => {
   }
 };
 
-/**
- * Connects a signed-in user's portable Traveler Profile directly into any
- * itinerary's `travelers` roster (updates existing match, claims a clean-slate
- * placeholder, or adds them as an invited Co-Traveler with full quiz preferences).
- */
 export const connectProfileToTripTravelers = (
   travelers = [],
   user = null,
@@ -261,14 +302,12 @@ export const connectProfileToTripTravelers = (
   }
   const list = Array.isArray(travelers) ? travelers : [];
   const norm = normalizePortableProfile(profile || {}, user);
-  const userEmailLower = (user?.email || '').trim().toLowerCase();
 
   const buildMerged = (existing = {}) => ({
     id:
       existing.id ||
       (user?.uid ? `t_${user.uid.slice(0, 8)}` : `t_${Date.now().toString().slice(-6)}`),
     uid: user?.uid || existing.uid || null,
-    email: user?.email || existing.email || '',
     photoURL: user?.photoURL || existing.photoURL || '',
     name: norm.name,
     role: existing.role || defaultRole,
@@ -280,29 +319,22 @@ export const connectProfileToTripTravelers = (
     dietary: norm.dietary,
     styleSummary: norm.styleSummary,
     seatPref: norm.seatPref || existing.seatPref || 'Window',
-    passportExpiry: existing.passportExpiry || norm.passportExpiry || '',
-    ktn: existing.ktn || norm.ktn || '',
-    etaStatus: existing.etaStatus || norm.etaStatus || 'Not Applied',
+    etaStatus: existing.etaStatus || 'Not Applied',
+    // Preserve local private docs if present in-memory (stripped automatically before cloud push!)
+    passportExpiry: existing.passportExpiry || '',
+    ktn: existing.ktn || '',
   });
 
-  // 1. Match by uid or email if user is already in this itinerary
-  const existingIdx = list.findIndex(
-    (t) =>
-      (user?.uid && t.uid === user.uid) ||
-      (userEmailLower && (t.email || '').trim().toLowerCase() === userEmailLower)
-  );
+  const existingIdx = list.findIndex((t) => user?.uid && t.uid === user.uid);
   if (existingIdx >= 0) {
     const next = list.map((t, idx) => (idx === existingIdx ? buildMerged(t) : t));
     return { travelers: next, changed: true, mode: 'updated' };
   }
 
-  // 2. Claim single unlinked placeholder ('Lead Traveler' / 't_owner') on a fresh canvas
   const placeholderIdx = list.findIndex(
     (t) =>
       !t.uid &&
-      (t.id === 't_owner' ||
-        t.name === 'Lead Traveler' ||
-        (list.length === 1 && !t.email))
+      (t.id === 't_owner' || t.name === 'Lead Traveler' || list.length === 1)
   );
   if (placeholderIdx >= 0 && list.length === 1) {
     const next = list.map((t, idx) =>
@@ -313,13 +345,12 @@ export const connectProfileToTripTravelers = (
     return { travelers: next, changed: true, mode: 'claimed' };
   }
 
-  // 3. Append user with their full portable profile into an invited itinerary!
   const added = buildMerged({ role: defaultRole });
   return { travelers: [...list, added], changed: true, mode: 'added' };
 };
 
 // ----------------------------------------------------------------------------
-// AUTHENTICATION (GOOGLE + EMAIL/PASSWORD + PASSWORD RESET)
+// AUTHENTICATION (GOOGLE + EMAIL/PASSWORD + VERIFICATION + DELETE ACCOUNT)
 // ----------------------------------------------------------------------------
 export const subscribeToAuth = (callback) => {
   const { auth } = getServices();
@@ -375,6 +406,12 @@ export const signUpWithEmailAccount = async (displayName, email, password) => {
     const result = await createUserWithEmailAndPassword(auth, email.trim(), password);
     const cleanName = String(displayName || '').trim() || email.split('@')[0];
     await updateProfile(result.user, { displayName: cleanName });
+    // Send automatic email verification to prevent fake/spam accounts
+    try {
+      await sendEmailVerification(result.user);
+    } catch (_verifyErr) {
+      // ignore rate-limit or sandbox email errors
+    }
     return {
       ...formatFirebaseUser(result.user),
       displayName: cleanName,
@@ -384,11 +421,19 @@ export const signUpWithEmailAccount = async (displayName, email, password) => {
   }
 };
 
+export const resendVerificationEmail = async () => {
+  const { auth } = getServices();
+  if (!auth?.currentUser) throw new Error('Please sign in first.');
+  try {
+    await sendEmailVerification(auth.currentUser);
+  } catch (err) {
+    throw new Error(friendlyAuthError(err));
+  }
+};
+
 export const sendEmailPasswordReset = async (email) => {
   const { auth } = getServices();
-  if (!auth) {
-    throw new Error('Cloud sign-in is not configured yet.');
-  }
+  if (!auth) throw new Error('Cloud sign-in is not configured yet.');
   if (!email || !email.trim()) {
     throw new Error('Enter your email address first to receive a password reset link.');
   }
@@ -408,20 +453,31 @@ export const signOutGoogleAccount = async () => {
 export const signOutAccount = signOutGoogleAccount;
 
 // ----------------------------------------------------------------------------
-// USER PROFILE: ACCOUNT-LEVEL PORTABLE TRAVELER PROFILE & SAVED TRIPS ROSTER
+// PRIVATE USER VAULT (`users/{uid}`): PORTABLE PROFILE, PRIVATE DOCS & TRIPS
 // ----------------------------------------------------------------------------
 export const fetchUserProfileOnce = async (uid) => {
   const { db } = getServices();
   if (!db || !uid) {
-    return { travelerProfile: null, onboardingCompleted: false, trips: [] };
+    return {
+      travelerProfile: null,
+      privateDocs: null,
+      onboardingCompleted: false,
+      trips: [],
+    };
   }
   const snap = await getDoc(doc(db, 'users', uid));
   if (!snap.exists()) {
-    return { travelerProfile: null, onboardingCompleted: false, trips: [] };
+    return {
+      travelerProfile: null,
+      privateDocs: null,
+      onboardingCompleted: false,
+      trips: [],
+    };
   }
   const data = snap.data() || {};
   return {
     travelerProfile: data.travelerProfile || null,
+    privateDocs: data.privateDocs || null,
     onboardingCompleted: Boolean(data.onboardingCompleted || data.travelerProfile),
     trips: Array.isArray(data.trips) ? data.trips : [],
   };
@@ -447,6 +503,23 @@ export const saveUserTravelerProfile = async (user, rawProfile) => {
     { merge: true }
   );
   return normalized;
+};
+
+/**
+ * Saves sensitive personal travel docs (Passport Expiry, KTN, Insurance Policy,
+ * Private Medevac & Concierge Lines) strictly inside `users/{uid}` — NEVER shared!
+ */
+export const saveUserPrivateDocs = async (user, privateDocs = {}) => {
+  const { db } = getServices();
+  if (!db || !user?.uid) return;
+  await setDoc(
+    doc(db, 'users', user.uid),
+    {
+      privateDocs: sanitizeForFirestore(privateDocs),
+      privateDocsUpdatedAt: new Date().toISOString(),
+    },
+    { merge: true }
+  );
 };
 
 const recordTripOnUserProfile = async (db, user, tripId, tripTitle, role = 'Editor') => {
@@ -516,9 +589,9 @@ export const subscribeToUserTrips = (uid, onTrips, onError) => {
 };
 
 // ----------------------------------------------------------------------------
-// SHARED CLOUD TRIP CRUD: CREATE, JOIN, PUSH, RENAME, DUPLICATE, DELETE, SYNC
+// SHARED CLOUD TRIP CRUD, ROLES, HOST MODE & INVITE REVOCATION
 // ----------------------------------------------------------------------------
-export const createSharedCloudTrip = async (user, tripState) => {
+export const createSharedCloudTrip = async (user, tripState, opts = {}) => {
   const { db } = getServices();
   if (!db || !user) throw new Error('Please sign in first.');
 
@@ -529,7 +602,6 @@ export const createSharedCloudTrip = async (user, tripState) => {
   const collaborator = {
     uid: user.uid,
     displayName: user.displayName,
-    email: user.email,
     photoURL: user.photoURL || '',
     role: 'Owner',
     joinedAt: nowIso,
@@ -540,16 +612,19 @@ export const createSharedCloudTrip = async (user, tripState) => {
     title: tripState.tripTitle || 'My Scotland Trip',
     ownerUid: user.uid,
     memberUids: [user.uid],
+    editorUids: [user.uid],
+    viewerUids: [],
+    hostHideCosts: Boolean(opts.hostHideCosts || tripState.hostHideCosts),
+    defaultGuestRole: opts.defaultGuestRole || 'Editor',
     collaborators: [collaborator],
     lastEditedBy: {
       uid: user.uid,
       name: user.displayName,
-      email: user.email,
       at: nowIso,
     },
     clientSessionId: LOCAL_SESSION_ID,
     updatedAt: nowIso,
-    tripData: sanitizeForFirestore(tripState),
+    tripData: stripPiiForSharedTrip(tripState),
   });
 
   await recordTripOnUserProfile(db, user, tripId, tripState.tripTitle, 'Owner');
@@ -567,39 +642,46 @@ export const joinSharedCloudTrip = async (user, rawCode, userProfile = null) => 
   const snap = await getDoc(tripRef);
   if (!snap.exists()) {
     throw new Error(
-      `No shared trip found for code "${tripId}". Double-check the code and try again.`
+      `No shared trip found for code "${tripId}". It may have been revoked or mistyped.`
     );
   }
 
   const data = snap.data();
   const existingCollabs = Array.isArray(data.collaborators) ? data.collaborators : [];
-  const alreadyMember = existingCollabs.some((c) => c.uid === user.uid);
+  const existingRecord = existingCollabs.find((c) => c.uid === user.uid);
+  const alreadyMember = Boolean(existingRecord);
   const nowIso = new Date().toISOString();
+  const assignedRole =
+    data.ownerUid === user.uid
+      ? 'Owner'
+      : existingRecord?.role || data.defaultGuestRole || 'Editor';
 
-  // Step 1: Add to memberUids & collaborators first (satisfies strict Firestore join rule!)
   if (!alreadyMember) {
     const newMember = {
       uid: user.uid,
       displayName: userProfile?.name || user.displayName,
-      email: user.email,
       photoURL: user.photoURL || '',
-      role: 'Editor',
+      role: assignedRole,
       joinedAt: nowIso,
     };
-    await setDoc(
-      tripRef,
-      {
-        memberUids: arrayUnion(user.uid),
-        collaborators: [...existingCollabs, newMember],
-      },
-      { merge: true }
-    );
+    const joinPatch = {
+      memberUids: arrayUnion(user.uid),
+      collaborators: [...existingCollabs, newMember],
+    };
+    if (assignedRole === 'Viewer') {
+      joinPatch.viewerUids = arrayUnion(user.uid);
+    } else {
+      joinPatch.editorUids = arrayUnion(user.uid);
+    }
+    await setDoc(tripRef, joinPatch, { merge: true });
   }
 
-  // Step 2: If the user has a portable Traveler Profile, automatically connect it into this trip's travelers!
+  // Only Owners & Editors write profile merges into shared tripData (Viewers stay strictly read-only)
   let resolvedTripData = data.tripData;
   let profileConnectedMode = 'none';
-  if (userProfile && resolvedTripData && Array.isArray(resolvedTripData.travelers)) {
+  const canEdit = assignedRole === 'Owner' || assignedRole === 'Editor';
+
+  if (canEdit && userProfile && resolvedTripData && Array.isArray(resolvedTripData.travelers)) {
     const merged = connectProfileToTripTravelers(
       resolvedTripData.travelers,
       user,
@@ -629,11 +711,10 @@ export const joinSharedCloudTrip = async (user, rawCode, userProfile = null) => 
       await setDoc(
         tripRef,
         {
-          tripData: sanitizeForFirestore(resolvedTripData),
+          tripData: stripPiiForSharedTrip(resolvedTripData),
           lastEditedBy: {
             uid: user.uid,
             name: userProfile.name || user.displayName,
-            email: user.email,
             at: nowIso,
           },
           clientSessionId: LOCAL_SESSION_ID,
@@ -644,13 +725,12 @@ export const joinSharedCloudTrip = async (user, rawCode, userProfile = null) => 
     }
   }
 
-  const role = data.ownerUid === user.uid ? 'Owner' : 'Editor';
   await recordTripOnUserProfile(
     db,
     user,
     tripId,
     resolvedTripData?.tripTitle || data.title || tripId,
-    role
+    assignedRole
   );
 
   return {
@@ -658,6 +738,9 @@ export const joinSharedCloudTrip = async (user, rawCode, userProfile = null) => 
     tripData: resolvedTripData,
     profileConnectedMode,
     ownerUid: data.ownerUid || null,
+    myRole: assignedRole,
+    hostHideCosts: Boolean(data.hostHideCosts),
+    defaultGuestRole: data.defaultGuestRole || 'Editor',
     collaborators: alreadyMember
       ? existingCollabs
       : [
@@ -665,9 +748,8 @@ export const joinSharedCloudTrip = async (user, rawCode, userProfile = null) => 
           {
             uid: user.uid,
             displayName: userProfile?.name || user.displayName,
-            email: user.email,
             photoURL: user.photoURL || '',
-            role: 'Editor',
+            role: assignedRole,
             joinedAt: nowIso,
           },
         ],
@@ -690,17 +772,135 @@ export const pushCloudTripUpdate = async (tripId, user, tripState) => {
       lastEditedBy: {
         uid: user.uid,
         name: user.displayName,
-        email: user.email,
         at: nowIso,
       },
       clientSessionId: LOCAL_SESSION_ID,
       updatedAt: nowIso,
-      tripData: sanitizeForFirestore(tripState),
+      tripData: stripPiiForSharedTrip(tripState),
     },
     { merge: true }
   );
 
   await recordTripOnUserProfile(db, user, tripId, title);
+};
+
+/**
+ * Owner-Only: Updates Host Mode (`hostHideCosts`) or Default Guest Role (`Editor` | `Viewer`).
+ */
+export const updateTripHostSettings = async (user, tripId, patch = {}) => {
+  const { db } = getServices();
+  if (!db || !user || !tripId) throw new Error('Sign in required.');
+  await setDoc(
+    doc(db, 'trips', tripId),
+    {
+      ...patch,
+      updatedAt: new Date().toISOString(),
+    },
+    { merge: true }
+  );
+};
+
+/**
+ * Owner-Only: Switches an invited collaborator between 'Editor' and 'Viewer' (Read-Only VIP).
+ */
+export const updateCollaboratorRole = async (user, tripId, targetUid, newRole = 'Viewer') => {
+  const { db } = getServices();
+  if (!db || !user || !tripId) throw new Error('Sign in required.');
+  const tripRef = doc(db, 'trips', tripId);
+  const snap = await getDoc(tripRef);
+  if (!snap.exists()) throw new Error('Trip not found.');
+  const data = snap.data();
+  if (data.ownerUid !== user.uid) throw new Error('Only the Trip Owner can change roles.');
+
+  const nextCollabs = (data.collaborators || []).map((c) =>
+    c.uid === targetUid && c.uid !== data.ownerUid ? { ...c, role: newRole } : c
+  );
+  const editorUids = nextCollabs
+    .filter((c) => c.role === 'Owner' || c.role === 'Editor')
+    .map((c) => c.uid);
+  const viewerUids = nextCollabs
+    .filter((c) => c.role === 'Viewer')
+    .map((c) => c.uid);
+
+  await setDoc(
+    tripRef,
+    { collaborators: nextCollabs, editorUids, viewerUids },
+    { merge: true }
+  );
+};
+
+/**
+ * Owner-Only: Removes a collaborator from the shared trip immediately.
+ */
+export const removeCollaboratorFromTrip = async (user, tripId, targetUid) => {
+  const { db } = getServices();
+  if (!db || !user || !tripId) throw new Error('Sign in required.');
+  const tripRef = doc(db, 'trips', tripId);
+  const snap = await getDoc(tripRef);
+  if (!snap.exists()) throw new Error('Trip not found.');
+  const data = snap.data();
+  if (data.ownerUid !== user.uid) throw new Error('Only the Trip Owner can remove members.');
+  if (targetUid === data.ownerUid) throw new Error('Cannot remove the Trip Owner.');
+
+  const nextCollabs = (data.collaborators || []).filter((c) => c.uid !== targetUid);
+  const nextMembers = (data.memberUids || []).filter((id) => id !== targetUid);
+  const nextEditors = nextCollabs
+    .filter((c) => c.role === 'Owner' || c.role === 'Editor')
+    .map((c) => c.uid);
+  const nextViewers = nextCollabs
+    .filter((c) => c.role === 'Viewer')
+    .map((c) => c.uid);
+
+  await setDoc(
+    tripRef,
+    {
+      collaborators: nextCollabs,
+      memberUids: nextMembers,
+      editorUids: nextEditors,
+      viewerUids: nextViewers,
+    },
+    { merge: true }
+  );
+};
+
+/**
+ * Owner-Only: Revokes the old invite code permanently and issues a fresh
+ * unguessable `ROAM-XXXX-XXXX` invite code carrying over all data & settings.
+ */
+export const rotateSharedTripInviteCode = async (user, oldTripId, currentTripState) => {
+  const { db } = getServices();
+  if (!db || !user || !oldTripId) throw new Error('Sign in required.');
+
+  const oldRef = doc(db, 'trips', oldTripId);
+  const snap = await getDoc(oldRef);
+  if (!snap.exists()) throw new Error('Active cloud trip not found.');
+  const oldData = snap.data();
+  if (oldData.ownerUid !== user.uid) {
+    throw new Error('Only the Trip Owner can revoke & rotate the invite code.');
+  }
+
+  const newTripId = generateTripInviteCode();
+  const nowIso = new Date().toISOString();
+  await setDoc(doc(db, 'trips', newTripId), {
+    ...oldData,
+    tripId: newTripId,
+    title: currentTripState?.tripTitle || oldData.title || 'Roamly Trip',
+    tripData: stripPiiForSharedTrip(currentTripState || oldData.tripData),
+    clientSessionId: LOCAL_SESSION_ID,
+    updatedAt: nowIso,
+  });
+
+  await recordTripOnUserProfile(
+    db,
+    user,
+    newTripId,
+    currentTripState?.tripTitle || oldData.title,
+    'Owner'
+  );
+  await removeTripFromUserProfile(db, user.uid, oldTripId);
+  await deleteDoc(oldRef);
+
+  return newTripId;
 };
 
 export const renameSharedCloudTrip = async (tripId, user, newTitle) => {
@@ -723,7 +923,7 @@ export const renameSharedCloudTrip = async (tripId, user, newTitle) => {
         title: cleanTitle,
         updatedAt: new Date().toISOString(),
         clientSessionId: LOCAL_SESSION_ID,
-        tripData: sanitizeForFirestore(updatedTripData),
+        tripData: stripPiiForSharedTrip(updatedTripData),
       },
       { merge: true }
     );
@@ -768,12 +968,51 @@ export const deleteSharedCloudTrip = async (user, tripId) => {
     } else {
       const nextCollabs = (data.collaborators || []).filter((c) => c.uid !== user.uid);
       const nextUids = (data.memberUids || []).filter((id) => id !== user.uid);
+      const nextEditors = (data.editorUids || []).filter((id) => id !== user.uid);
+      const nextViewers = (data.viewerUids || []).filter((id) => id !== user.uid);
       await setDoc(
         tripRef,
-        { collaborators: nextCollabs, memberUids: nextUids },
+        {
+          collaborators: nextCollabs,
+          memberUids: nextUids,
+          editorUids: nextEditors,
+          viewerUids: nextViewers,
+        },
         { merge: true }
       );
     }
+  }
+};
+
+/**
+ * GDPR / CCPA 1-Click Account & Cloud Data Deletion:
+ * 1. Deletes owned cloud trips & removes user from joined trips
+ * 2. Deletes private `users/{uid}` document (Travel DNA + private docs)
+ * 3. Permanently deletes the Firebase Authentication account
+ */
+export const deleteUserAccountAndData = async (user) => {
+  const { auth, db } = getServices();
+  if (!auth?.currentUser || !db || !user?.uid) {
+    throw new Error('Please sign in first.');
+  }
+
+  try {
+    const userRef = doc(db, 'users', user.uid);
+    const snap = await getDoc(userRef);
+    const trips = snap.exists() && Array.isArray(snap.data().trips) ? snap.data().trips : [];
+
+    for (const tr of trips) {
+      try {
+        await deleteSharedCloudTrip(user, tr.tripId);
+      } catch (_err) {
+        // continue removing remaining data cleanly
+      }
+    }
+
+    await deleteDoc(userRef);
+    await deleteUser(auth.currentUser);
+  } catch (err) {
+    throw new Error(friendlyAuthError(err));
   }
 };
 
@@ -790,6 +1029,8 @@ export const subscribeToSharedTrip = (tripId, onUpdate, onError) => {
       onUpdate({
         tripId,
         ownerUid: data.ownerUid || null,
+        hostHideCosts: Boolean(data.hostHideCosts),
+        defaultGuestRole: data.defaultGuestRole || 'Editor',
         tripData: data.tripData,
         collaborators: Array.isArray(data.collaborators) ? data.collaborators : [],
         lastEditedBy: data.lastEditedBy || null,

@@ -1,6 +1,7 @@
 // ============================================================================
-// Roamly v35.6 — Airport Navigator, Hub Edit, Hotel Swap (+ Custom Airbnb/B&B
-// Entry!), Partner Connector, Backup, Booking Checkout & Quick Receipt Modals
+// Roamly v35.8 — Airport Navigator, Hub Edit (+ Private Aviation FBO, Chauffeur
+// & VIP Greeter!), Hotel Swap (+ Custom Airbnb/B&B), Partner Connector, Backup,
+// Booking Queue Checkout & Quick Receipt Modals
 // File: src/modals/AirportAndTripModals.jsx
 // ============================================================================
 
@@ -22,6 +23,7 @@ import {
   Plus,
   Hotel,
   Home,
+  Sparkles,
 } from 'lucide-react';
 import { formatMoney, formatTime12 } from '../utils/formatters';
 import { TRANSPORT_HUBS, HUBS_BY_ID } from '../data/hubs';
@@ -210,7 +212,7 @@ export function AirportNavModal({ open, onClose, state, onReserveTransfer }) {
 }
 
 // ----------------------------------------------------------------------------
-// 2. ARRIVAL / DEPARTURE HUB EDITOR MODAL
+// 2. ARRIVAL / DEPARTURE HUB EDITOR (+ PRIVATE AVIATION FBO, CHAUFFEUR & VIP!)
 // ----------------------------------------------------------------------------
 export function HubEditModal({ modal, onClose, onSave }) {
   const [draft, setDraft] = useState(null);
@@ -232,45 +234,52 @@ export function HubEditModal({ modal, onClose, onSave }) {
     <ModalShell
       open={Boolean(modal)}
       onClose={onClose}
-      title={isArrival ? 'Edit Day-1 Arrival Hub & Timing' : 'Edit Departure Hub & Buffer'}
-      subtitle="Changes automatically update your Arrival / Departure Itinerary anchors."
-      maxWidth="max-w-lg"
+      title={
+        isArrival
+          ? 'Edit Arrival Hub, Chauffeur & VIP Greeter'
+          : 'Edit Departure Hub, FBO & Transfer'
+      }
+      subtitle="Supports commercial airlines, Private Aviation (FBO), Chauffeur details & VIP Fast-Track."
+      maxWidth="max-w-xl"
     >
-      <form onSubmit={handleSubmit} className="space-y-3">
-        <label className="block text-xs font-bold text-[#6B726E] space-y-1">
-          <span>Airport / Rail Station</span>
-          <select
-            value={draft.hubId}
-            onChange={(e) => setDraft({ ...draft, hubId: e.target.value })}
-            className="w-full px-3 py-2 rounded-xl border border-[#E7E1D6] bg-white text-xs font-bold text-[#16322B]"
-          >
-            {TRANSPORT_HUBS.map((h) => (
-              <option key={h.id} value={h.id}>
-                {h.name} ({h.code}) · {h.mode}
-              </option>
-            ))}
-          </select>
-        </label>
+      <form onSubmit={handleSubmit} className="space-y-3.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <label className="block text-xs font-bold text-[#6B726E] space-y-1">
+            <span>Airport / Rail Station</span>
+            <select
+              value={draft.hubId}
+              onChange={(e) => setDraft({ ...draft, hubId: e.target.value })}
+              className="w-full px-3 py-2 rounded-xl border border-[#E7E1D6] bg-white text-xs font-bold text-[#16322B]"
+            >
+              {TRANSPORT_HUBS.map((h) => (
+                <option key={h.id} value={h.id}>
+                  {h.name} ({h.code}) · {h.mode}
+                </option>
+              ))}
+            </select>
+          </label>
 
-        <label className="block text-xs font-bold text-[#6B726E] space-y-1">
-          <span>Flight / Train Reference</span>
-          <input
-            type="text"
-            value={draft.carrierRef || ''}
-            onChange={(e) => setDraft({ ...draft, carrierRef: e.target.value })}
-            className="w-full px-3 py-2 rounded-xl border border-[#E7E1D6] bg-white text-xs font-bold text-[#16322B]"
-          />
-        </label>
+          <label className="block text-xs font-bold text-[#6B726E] space-y-1">
+            <span>Flight / Train Reference</span>
+            <input
+              type="text"
+              value={draft.carrierRef || ''}
+              onChange={(e) => setDraft({ ...draft, carrierRef: e.target.value })}
+              placeholder="e.g., UA 36 · EWR → EDI"
+              className="w-full px-3 py-2 rounded-xl border border-[#E7E1D6] bg-white text-xs font-bold text-[#16322B]"
+            />
+          </label>
+        </div>
 
         {isArrival ? (
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
             <label className="text-xs font-bold text-[#6B726E] space-y-1">
               <span>Landing Time</span>
               <input
                 type="time"
                 value={draft.landingTime}
                 onChange={(e) => setDraft({ ...draft, landingTime: e.target.value })}
-                className="w-full px-3 py-2 rounded-xl border border-[#E7E1D6] bg-white text-xs font-bold text-[#16322B]"
+                className="w-full px-2.5 py-2 rounded-xl border border-[#E7E1D6] bg-white text-xs font-bold text-[#16322B]"
               />
             </label>
             <label className="text-xs font-bold text-[#6B726E] space-y-1">
@@ -279,11 +288,11 @@ export function HubEditModal({ modal, onClose, onSave }) {
                 type="time"
                 value={draft.hotelCheckInTime}
                 onChange={(e) => setDraft({ ...draft, hotelCheckInTime: e.target.value })}
-                className="w-full px-3 py-2 rounded-xl border border-[#E7E1D6] bg-white text-xs font-bold text-[#16322B]"
+                className="w-full px-2.5 py-2 rounded-xl border border-[#E7E1D6] bg-white text-xs font-bold text-[#16322B]"
               />
             </label>
             <label className="text-xs font-bold text-[#6B726E] space-y-1">
-              <span>Customs/Baggage (mins)</span>
+              <span>Customs (mins)</span>
               <input
                 type="number"
                 min="0"
@@ -292,11 +301,11 @@ export function HubEditModal({ modal, onClose, onSave }) {
                 onChange={(e) =>
                   setDraft({ ...draft, customsMins: Number(e.target.value) || 0 })
                 }
-                className="w-full px-3 py-2 rounded-xl border border-[#E7E1D6] bg-white text-xs font-bold text-[#16322B]"
+                className="w-full px-2.5 py-2 rounded-xl border border-[#E7E1D6] bg-white text-xs font-bold text-[#16322B]"
               />
             </label>
             <label className="text-xs font-bold text-[#6B726E] space-y-1">
-              <span>City Transfer (mins)</span>
+              <span>Transfer (mins)</span>
               <input
                 type="number"
                 min="5"
@@ -305,7 +314,7 @@ export function HubEditModal({ modal, onClose, onSave }) {
                 onChange={(e) =>
                   setDraft({ ...draft, transferMins: Number(e.target.value) || 15 })
                 }
-                className="w-full px-3 py-2 rounded-xl border border-[#E7E1D6] bg-white text-xs font-bold text-[#16322B]"
+                className="w-full px-2.5 py-2 rounded-xl border border-[#E7E1D6] bg-white text-xs font-bold text-[#16322B]"
               />
             </label>
           </div>
@@ -324,7 +333,7 @@ export function HubEditModal({ modal, onClose, onSave }) {
               <span>Check-In Buffer (mins)</span>
               <input
                 type="number"
-                min="30"
+                min="15"
                 max="240"
                 value={draft.checkInBufferMins}
                 onChange={(e) =>
@@ -335,6 +344,110 @@ export function HubEditModal({ modal, onClose, onSave }) {
             </label>
           </div>
         )}
+
+        {/* WHITE-GLOVE: PRIVATE AVIATION (FBO) & CHAUFFEUR / VIP GREETER */}
+        <div className="rounded-2xl bg-amber-50/50 border border-amber-200 p-3.5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-extrabold text-[#16322B] flex items-center gap-1.5">
+              <Sparkles className="h-3.5 w-3.5 text-[#C85A32]" />
+              White-Glove Aviation (FBO) & Chauffeur Dossier (Optional)
+            </span>
+            <label className="inline-flex items-center gap-1.5 text-xs font-bold text-[#16322B] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={Boolean(draft.isPrivateAviation)}
+                onChange={(e) =>
+                  setDraft({ ...draft, isPrivateAviation: e.target.checked })
+                }
+                className="accent-[#16322B]"
+              />
+              <span>Private Aviation / FBO</span>
+            </label>
+          </div>
+
+          {draft.isPrivateAviation && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+              <label className="font-bold text-[#6B726E] space-y-1">
+                <span>FBO Terminal Name</span>
+                <input
+                  type="text"
+                  value={draft.fboName || ''}
+                  onChange={(e) => setDraft({ ...draft, fboName: e.target.value })}
+                  placeholder="e.g., Signature Aviation EDI"
+                  className="w-full px-2.5 py-1.5 rounded-xl border border-[#E7E1D6] bg-white font-bold text-[#16322B]"
+                />
+              </label>
+              <label className="font-bold text-[#6B726E] space-y-1">
+                <span>Aircraft Tail Number</span>
+                <input
+                  type="text"
+                  value={draft.tailNumber || ''}
+                  onChange={(e) => setDraft({ ...draft, tailNumber: e.target.value })}
+                  placeholder="e.g., N650RM"
+                  className="w-full px-2.5 py-1.5 rounded-xl border border-[#E7E1D6] bg-white font-mono font-bold uppercase text-[#16322B]"
+                />
+              </label>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+            <label className="font-bold text-[#6B726E] space-y-1">
+              <span>Chauffeur / Driver Name</span>
+              <input
+                type="text"
+                value={draft.chauffeurName || ''}
+                onChange={(e) => setDraft({ ...draft, chauffeurName: e.target.value })}
+                placeholder="e.g., Callum MacLeod (Executive)"
+                className="w-full px-2.5 py-1.5 rounded-xl border border-[#E7E1D6] bg-white font-bold text-[#16322B]"
+              />
+            </label>
+            <label className="font-bold text-[#6B726E] space-y-1">
+              <span>Chauffeur Mobile / WhatsApp</span>
+              <input
+                type="text"
+                value={draft.chauffeurPhone || ''}
+                onChange={(e) => setDraft({ ...draft, chauffeurPhone: e.target.value })}
+                placeholder="e.g., +44 131 555 0192"
+                className="w-full px-2.5 py-1.5 rounded-xl border border-[#E7E1D6] bg-white text-[#16322B]"
+              />
+            </label>
+            <label className="font-bold text-[#6B726E] space-y-1">
+              <span>Vehicle & Plate</span>
+              <input
+                type="text"
+                value={draft.chauffeurVehicle || ''}
+                onChange={(e) => setDraft({ ...draft, chauffeurVehicle: e.target.value })}
+                placeholder="e.g., Black Mercedes V-Class"
+                className="w-full px-2.5 py-1.5 rounded-xl border border-[#E7E1D6] bg-white text-[#16322B]"
+              />
+            </label>
+            {isArrival && (
+              <label className="font-bold text-[#6B726E] space-y-1">
+                <span>Meet-and-Greet Sign Name</span>
+                <input
+                  type="text"
+                  value={draft.signName || ''}
+                  onChange={(e) => setDraft({ ...draft, signName: e.target.value })}
+                  placeholder="e.g., The Barclay Party"
+                  className="w-full px-2.5 py-1.5 rounded-xl border border-[#E7E1D6] bg-white text-[#16322B]"
+                />
+              </label>
+            )}
+          </div>
+
+          {isArrival && (
+            <label className="block text-xs font-bold text-[#6B726E] space-y-1">
+              <span>VIP Airport Greeter / Fast-Track Escort</span>
+              <input
+                type="text"
+                value={draft.vipGreeter || ''}
+                onChange={(e) => setDraft({ ...draft, vipGreeter: e.target.value })}
+                placeholder="e.g., EDI Fast-Track Gate Escort / Windsor Suite"
+                className="w-full px-2.5 py-1.5 rounded-xl border border-[#E7E1D6] bg-white text-[#16322B]"
+              />
+            </label>
+          )}
+        </div>
 
         <div className="flex justify-end gap-2 pt-2">
           <button
@@ -357,7 +470,7 @@ export function HubEditModal({ modal, onClose, onSave }) {
 }
 
 // ----------------------------------------------------------------------------
-// 3. HOTEL SWAP + CUSTOM AIRBNB / B&B / BOUTIQUE STAY MODAL (v35.6)
+// 3. HOTEL SWAP + CUSTOM AIRBNB / B&B / BOUTIQUE STAY MODAL
 // ----------------------------------------------------------------------------
 export function HotelSwapModal({
   cityId,
@@ -366,7 +479,7 @@ export function HotelSwapModal({
   onSelectHotel,
   onAddCustomHotel,
 }) {
-  const [tab, setTab] = useState('catalog'); // 'catalog' | 'custom'
+  const [tab, setTab] = useState('catalog');
   const [customDraft, setCustomDraft] = useState({
     name: '',
     neighborhood: '',
@@ -381,9 +494,7 @@ export function HotelSwapModal({
   });
 
   useEffect(() => {
-    if (cityId) {
-      setTab('catalog');
-    }
+    if (cityId) setTab('catalog');
   }, [cityId]);
 
   if (!cityId) return null;
@@ -431,13 +542,9 @@ export function HotelSwapModal({
         ? 'Crib / family-ready stay noted by traveler.'
         : '',
       petFriendly: Boolean(customDraft.petFriendly),
-      petNote: customDraft.petFriendly
-        ? 'Pet-friendly stay confirmed by traveler.'
-        : '',
+      petNote: customDraft.petFriendly ? 'Pet-friendly stay confirmed by traveler.' : '',
       evCharging: Boolean(customDraft.evCharging),
-      evNote: customDraft.evCharging
-        ? 'On-site / overnight EV charging available.'
-        : '',
+      evNote: customDraft.evCharging ? 'On-site / overnight EV charging available.' : '',
       coords: cityObj.coords || null,
     };
 
@@ -470,7 +577,6 @@ export function HotelSwapModal({
       maxWidth="max-w-2xl"
     >
       <div className="space-y-4">
-        {/* Switcher Tabs */}
         <div className="flex items-center gap-2">
           <button
             type="button"
@@ -498,7 +604,6 @@ export function HotelSwapModal({
           </button>
         </div>
 
-        {/* TAB 1: CURATED + SAVED CUSTOM STAYS */}
         {tab === 'catalog' && (
           <div className="space-y-3">
             {cityOptions.length === 0 && (
@@ -582,7 +687,6 @@ export function HotelSwapModal({
           </div>
         )}
 
-        {/* TAB 2: ADD CUSTOM AIRBNB / B&B / HOTEL */}
         {tab === 'custom' && (
           <form onSubmit={handleSaveCustomStay} className="space-y-3">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -605,7 +709,7 @@ export function HotelSwapModal({
                   onChange={(e) =>
                     setCustomDraft({ ...customDraft, neighborhood: e.target.value })
                   }
-                  placeholder={`e.g., Old Town / Waterfront`}
+                  placeholder="e.g., Old Town / Waterfront"
                   className="w-full px-3 py-2 rounded-xl border border-[#E7E1D6] bg-white text-xs font-bold text-[#16322B]"
                 />
               </label>

@@ -1,945 +1,933 @@
-// ============================================================================
-// Roamly v35.7 — Complete Auth (Google + Email/Password + Forgot Password),
-// Portable Traveler Profile Card (Quiz, Transfer Code Export/Import & Connect
-// to Current Itinerary) + Cloud Trip Manager & 1-Click "Sync Now"
-// File: src/modals/AccountAndSyncModal.jsx
-// ============================================================================
-
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
-  Cloud,
-  CloudUpload,
-  LogIn,
-  LogOut,
-  Users,
+  X,
+  ShieldCheck,
+  ShieldAlert,
+  RefreshCw,
   Copy,
   Check,
-  Link2,
-  ArrowRight,
-  ShieldCheck,
-  Sparkles,
-  AlertTriangle,
-  RefreshCw,
+  LogOut,
+  LogIn,
   Mail,
   Lock,
   User,
-  Edit3,
+  Users,
+  Key,
   Trash2,
-  FilePlus2,
-  KeyRound,
-  X,
+  Eye,
+  EyeOff,
+  Crown,
+  Compass,
+  Sparkles,
+  FileText,
+  UserMinus,
+  AlertTriangle,
   Upload,
-  UserCheck,
+  Clock,
 } from 'lucide-react';
-import {
-  isCloudConfigured,
-  buildCloudInviteUrl,
-  encodePortableProfile,
-  decodePortableProfile,
-} from '../utils/cloudSync';
-import { formatRelativeTime } from '../utils/formatters';
-import { ModalShell } from '../components/UiPrimitives';
 
-export default function AccountAndSyncModal({
-  open,
+// Unicode-safe Transfer Code helpers
+export function encodeProfileTransferCode(profile) {
+  try {
+    const clean = {
+      v: '35.8',
+      displayName: profile?.displayName || '',
+      uiMode: profile?.uiMode || 'copilot',
+      pace: profile?.pace || 'balanced',
+      morningRhythm: profile?.morningRhythm || 'standard',
+      interests: Array.isArray(profile?.interests) ? profile.interests : [],
+      foodGenres: Array.isArray(profile?.foodGenres) ? profile.foodGenres : [],
+      dietaryNeeds: Array.isArray(profile?.dietaryNeeds) ? profile.dietaryNeeds : [],
+      budgetTier: profile?.budgetTier || 'midrange',
+      seatPref: profile?.seatPref || 'window',
+      transitPref: profile?.transitPref || 'car',
+      bio: profile?.bio || '',
+      avatarColor: profile?.avatarColor || '#0f766e',
+    };
+    const json = JSON.stringify(clean);
+    const bytes = new TextEncoder().encode(json);
+    let binary = '';
+    bytes.forEach((b) => {
+      binary += String.fromCharCode(b);
+    });
+    return `ROAM-DNA-${btoa(binary)}`;
+  } catch {
+    return '';
+  }
+}
+
+export function decodeProfileTransferCode(code) {
+  try {
+    const trimmed = String(code || '').trim();
+    const raw = trimmed.startsWith('ROAM-DNA-')
+      ? trimmed.slice('ROAM-DNA-'.length)
+      : trimmed;
+    const binary = atob(raw);
+    const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
+    const parsed = JSON.parse(new TextDecoder().decode(bytes));
+    if (!parsed || typeof parsed !== 'object') return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function formatRelativeTime(ts) {
+  if (!ts) return 'Not synced yet';
+  const date = ts instanceof Date ? ts : new Date(ts);
+  if (Number.isNaN(date.getTime())) return 'Recently';
+  const diffSec = Math.max(0, Math.floor((Date.now() - date.getTime()) / 1000));
+  if (diffSec < 15) return 'Just now';
+  if (diffSec < 60) return `${diffSec}s ago`;
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  return date.toLocaleDateString();
+}
+
+const UI_MODE_META = {
+  essential: { label: 'Essential Mode', icon: Compass, badge: 'bg-sky-100 text-sky-800 dark:bg-sky-900/40 dark:text-sky-300' },
+  copilot: { label: 'Full Co-Pilot', icon: Sparkles, badge: 'bg-teal-100 text-teal-800 dark:bg-teal-900/40 dark:text-teal-300' },
+  vip: { label: 'VIP Presentation', icon: Crown, badge: 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300' },
+};
+
+export function AccountAndSyncModal({
+  isOpen,
   onClose,
   user,
   userProfile,
-  activeCloudTripId,
-  cloudMeta,
-  myCloudTrips = [],
-  authBusy,
-  syncStatus,
+  activeTrip,
+  syncStatus = 'idle',
   lastSyncedAt,
-  onSignInGoogle,
-  onSignInEmail,
-  onSignUpEmail,
-  onResetPassword,
+  isOwner = true,
+  hostMode = false,
+  collaborators = [],
+  onGoogleSignIn,
+  onEmailSignIn,
+  onEmailSignUp,
   onSignOut,
+  onSyncNow,
+  onResendVerification,
   onOpenProfileQuiz,
-  onImportPortableProfile,
-  onConnectProfileToTrip,
-  onCreateCloudTrip,
-  onJoinCloudTrip,
-  onSwitchCloudTrip,
-  onLeaveCloudTrip,
-  onForceSyncNow,
-  onRenameCloudTrip,
-  onDuplicateCloudTrip,
-  onDeleteCloudTrip,
-  onStartCleanSlate,
-  onLoadScotlandDemo,
+  onImportProfile,
+  onRevokeInviteCode,
+  onUpdateCollaboratorRole,
+  onRemoveCollaborator,
+  onToggleHostMode,
+  onOpenLegal,
+  onDeleteAccount,
 }) {
-  const [authMode, setAuthMode] = useState('signin'); // 'signin' | 'signup'
-  const [displayName, setDisplayName] = useState('');
+  const [activeTab, setActiveTab] = useState('account');
+  const [authMode, setAuthMode] = useState('signin');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [authError, setAuthError] = useState('');
+  const [authLoading, setAuthLoading] = useState(false);
 
-  const [joinCode, setJoinCode] = useState('');
-  const [copiedCode, setCopiedCode] = useState(false);
-  const [copiedLink, setCopiedLink] = useState(false);
-  const [copiedProfileCode, setCopiedProfileCode] = useState(false);
-  const [showProfileImport, setShowProfileImport] = useState(false);
-  const [profileImportText, setProfileImportText] = useState('');
+  const [copiedKey, setCopiedKey] = useState('');
+  const [importOpen, setImportOpen] = useState(false);
+  const [importCode, setImportCode] = useState('');
+  const [importStatus, setImportStatus] = useState('');
 
-  const [renamingId, setRenamingId] = useState(null);
-  const [renameDraft, setRenameDraft] = useState('');
-  const [confirmDeleteId, setConfirmDeleteId] = useState(null);
-  const [syncingNow, setSyncingNow] = useState(false);
+  const [verificationSent, setVerificationSent] = useState(false);
+  const [revokingCode, setRevokingCode] = useState(false);
 
-  const [errorMsg, setErrorMsg] = useState('');
-  const [infoMsg, setInfoMsg] = useState('');
+  const [deleteStepOpen, setDeleteStepOpen] = useState(false);
+  const [deleteConfirmInput, setDeleteConfirmInput] = useState('');
+  const [deleteLoading, setDeleteLoading] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
 
-  const configured = isCloudConfigured();
+  useEffect(() => {
+    if (!isOpen) {
+      setAuthError('');
+      setImportStatus('');
+      setDeleteStepOpen(false);
+      setDeleteConfirmInput('');
+      setDeleteError('');
+    }
+  }, [isOpen]);
 
-  const clearFeedback = () => {
-    setErrorMsg('');
-    setInfoMsg('');
+  if (!isOpen) return null;
+
+  const transferCode = userProfile ? encodeProfileTransferCode(userProfile) : '';
+  const modeInfo = UI_MODE_META[userProfile?.uiMode || 'copilot'] || UI_MODE_META.copilot;
+  const ModeIcon = modeInfo.icon;
+
+  const handleCopy = async (text, key) => {
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedKey(key);
+      setTimeout(() => setCopiedKey(''), 2200);
+    } catch {
+      setCopiedKey('');
+    }
+  };
+
+  const handleEmailAuthSubmit = async (e) => {
+    e.preventDefault();
+    setAuthError('');
+    if (!email.trim() || !password) {
+      setAuthError('Enter both an email address and password.');
+      return;
+    }
+    setAuthLoading(true);
+    try {
+      if (authMode === 'signup') {
+        await onEmailSignUp?.(email.trim(), password);
+      } else {
+        await onEmailSignIn?.(email.trim(), password);
+      }
+      setEmail('');
+      setPassword('');
+    } catch (err) {
+      setAuthError(err?.message || 'Authentication failed. Check your details and try again.');
+    } finally {
+      setAuthLoading(false);
+    }
   };
 
   const handleGoogleClick = async () => {
-    clearFeedback();
+    setAuthError('');
+    setAuthLoading(true);
     try {
-      await onSignInGoogle?.();
+      await onGoogleSignIn?.();
     } catch (err) {
-      setErrorMsg(err?.message || 'Google Sign-In could not complete.');
-    }
-  };
-
-  const handleEmailSubmit = async (e) => {
-    e.preventDefault();
-    clearFeedback();
-    if (!email.trim() || !password) {
-      setErrorMsg('Please enter both your email address and password.');
-      return;
-    }
-    try {
-      if (authMode === 'signup') {
-        if (!displayName.trim()) {
-          setErrorMsg('Please enter your name so travel buddies know who you are.');
-          return;
-        }
-        await onSignUpEmail?.(displayName.trim(), email.trim(), password);
-      } else {
-        await onSignInEmail?.(email.trim(), password);
-      }
-      setPassword('');
-    } catch (err) {
-      setErrorMsg(err?.message || 'Email authentication failed.');
-    }
-  };
-
-  const handleForgotPassword = async () => {
-    clearFeedback();
-    if (!email.trim()) {
-      setErrorMsg('Type your email address in the field above, then click Forgot Password.');
-      return;
-    }
-    try {
-      await onResetPassword?.(email.trim());
-      setInfoMsg(`Password reset link sent to ${email.trim()} — check your inbox (and spam).`);
-    } catch (err) {
-      setErrorMsg(err?.message || 'Could not send password reset email.');
-    }
-  };
-
-  const handleCopyTransferCode = () => {
-    if (!userProfile) return;
-    const token = encodePortableProfile(userProfile);
-    copyText(token, setCopiedProfileCode);
-    setInfoMsg('Copied Portable Profile Transfer Code — paste into any Roamly account!');
-  };
-
-  const handleImportProfileSubmit = async () => {
-    clearFeedback();
-    const decoded = decodePortableProfile(profileImportText);
-    if (!decoded) {
-      setErrorMsg('Invalid Transfer Code — paste a code starting with ROAMLY-PROFILE:...');
-      return;
-    }
-    try {
-      await onImportPortableProfile?.(decoded);
-      setProfileImportText('');
-      setShowProfileImport(false);
-      setInfoMsg('Transferred Traveler Profile saved to your account & connected to this trip!');
-    } catch (err) {
-      setErrorMsg(err?.message || 'Could not import transferred profile.');
-    }
-  };
-
-  const handleCreate = async () => {
-    clearFeedback();
-    try {
-      await onCreateCloudTrip?.();
-    } catch (err) {
-      setErrorMsg(err?.message || 'Could not publish trip to the cloud.');
-    }
-  };
-
-  const handleJoin = async (e) => {
-    e.preventDefault();
-    if (!joinCode.trim()) return;
-    clearFeedback();
-    try {
-      await onJoinCloudTrip?.(joinCode);
-      setJoinCode('');
-    } catch (err) {
-      setErrorMsg(err?.message || 'Could not join trip with that code.');
-    }
-  };
-
-  const handleForceSync = async () => {
-    clearFeedback();
-    setSyncingNow(true);
-    try {
-      await onForceSyncNow?.();
-      setInfoMsg('Latest itinerary, stays & receipts synced to Cloud Firestore!');
-    } catch (err) {
-      setErrorMsg(err?.message || 'Could not sync right now — check your connection.');
+      setAuthError(err?.message || 'Google sign-in could not be completed.');
     } finally {
-      setSyncingNow(false);
+      setAuthLoading(false);
     }
   };
 
-  const handleSaveRename = async (tripId) => {
-    clearFeedback();
-    if (!renameDraft.trim()) return;
+  const handleImportSubmit = async () => {
+    const decoded = decodeProfileTransferCode(importCode);
+    if (!decoded) {
+      setImportStatus('Invalid transfer code. Paste the full ROAM-DNA-... string.');
+      return;
+    }
     try {
-      await onRenameCloudTrip?.(tripId, renameDraft.trim());
-      setRenamingId(null);
-      setRenameDraft('');
+      await onImportProfile?.(decoded);
+      setImportStatus('Portable Traveler Profile imported and synced.');
+      setImportCode('');
+      setTimeout(() => {
+        setImportOpen(false);
+        setImportStatus('');
+      }, 1500);
     } catch (err) {
-      setErrorMsg(err?.message || 'Could not rename cloud trip.');
+      setImportStatus(err?.message || 'Could not import profile.');
     }
   };
 
-  const handleDuplicate = async (tripId) => {
-    clearFeedback();
+  const handleResendVerify = async () => {
     try {
-      await onDuplicateCloudTrip?.(tripId);
+      await onResendVerification?.();
+      setVerificationSent(true);
+      setTimeout(() => setVerificationSent(false), 5000);
+    } catch {
+      // handled upstream via toast
+    }
+  };
+
+  const handleRevokeClick = async () => {
+    if (!onRevokeInviteCode || revokingCode) return;
+    setRevokingCode(true);
+    try {
+      await onRevokeInviteCode();
+    } finally {
+      setRevokingCode(false);
+    }
+  };
+
+  const handleDeleteAccountConfirm = async () => {
+    if (deleteConfirmInput.trim().toUpperCase() !== 'DELETE') return;
+    setDeleteLoading(true);
+    setDeleteError('');
+    try {
+      await onDeleteAccount?.();
+      onClose?.();
     } catch (err) {
-      setErrorMsg(err?.message || 'Could not duplicate cloud trip.');
+      setDeleteError(
+        err?.message ||
+          'For security, please sign out and sign back in right before deleting your account.'
+      );
+    } finally {
+      setDeleteLoading(false);
     }
   };
 
-  const handleDelete = async (tripId) => {
-    clearFeedback();
-    try {
-      await onDeleteCloudTrip?.(tripId);
-      setConfirmDeleteId(null);
-    } catch (err) {
-      setErrorMsg(err?.message || 'Could not delete cloud trip.');
-    }
-  };
-
-  const copyText = (text, setter) => {
-    try {
-      navigator.clipboard?.writeText(text);
-    } catch (_err) {
-      // ignore clipboard restrictions
-    }
-    setter(true);
-    setTimeout(() => setter(false), 1800);
-  };
-
-  const collaborators = cloudMeta?.collaborators || [];
-  const syncedAgoLabel = formatRelativeTime(lastSyncedAt || cloudMeta?.lastEditedBy?.at);
+  const needsEmailVerification =
+    user &&
+    !user.emailVerified &&
+    user.providerData?.some((p) => p.providerId === 'password');
 
   return (
-    <ModalShell
-      open={open}
-      onClose={onClose}
-      title="Roamly Account, Portable Profile & Cloud Trips"
-      subtitle="Build your transferable Travel DNA once — automatically connects to every trip & invite"
-      maxWidth="max-w-xl"
-    >
-      <div className="space-y-4">
-        {errorMsg && (
-          <div className="rounded-xl bg-rose-50 border border-rose-300 p-3 flex items-start gap-2 text-xs text-rose-900 font-bold">
-            <AlertTriangle className="h-4 w-4 text-rose-600 shrink-0 mt-0.5" />
-            <span>{errorMsg}</span>
-          </div>
-        )}
-        {infoMsg && (
-          <div className="rounded-xl bg-emerald-50 border border-emerald-300 p-3 flex items-start gap-2 text-xs text-emerald-900 font-bold">
-            <Check className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5" />
-            <span>{infoMsg}</span>
-          </div>
-        )}
-
-        {!configured && (
-          <div className="rounded-2xl bg-amber-50 border border-amber-300 p-4 space-y-1.5">
-            <div className="text-xs font-extrabold text-amber-950 flex items-center gap-1.5">
-              <Sparkles className="h-4 w-4 text-[#C85A32]" />
-              <span>Environment Variables Needed for Cloud Sign-In</span>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-sm p-4">
+      <div className="relative w-full max-w-2xl max-h-[90vh] flex flex-col rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden">
+        {/* Header */}
+        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900">
+          <div className="flex items-center gap-3">
+            <div className="h-10 w-10 rounded-xl bg-teal-600/10 dark:bg-teal-500/20 flex items-center justify-center text-teal-700 dark:text-teal-300">
+              <ShieldCheck className="h-5 w-5" />
             </div>
-            <p className="text-xs text-amber-900 leading-relaxed">
-              Add your <code className="px-1 py-0.5 rounded bg-white font-mono">VITE_FIREBASE_*</code>{' '}
-              environment variables in Vercel (or local <code className="font-mono">.env.local</code>)
-              to enable live Google and Email/Password accounts.
-            </p>
+            <div>
+              <h2 className="text-lg font-bold text-slate-900 dark:text-white">
+                {user ? 'Account, Privacy & Cloud Sync' : 'Sign In to Roamly'}
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {user
+                  ? user.email || 'Signed-in Traveler'
+                  : 'Sync itineraries, unlock AI optimization & carry your portable profile'}
+              </p>
+            </div>
           </div>
-        )}
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close modal"
+            className="p-2 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
 
+        {/* Signed-Out Auth View */}
         {!user ? (
-          <div className="space-y-4">
-            <div className="rounded-2xl bg-white border border-[#E7E1D6] p-5 space-y-4 shadow-xs">
-              <div className="text-center space-y-1">
-                <div className="h-11 w-11 rounded-2xl bg-[#16322B] text-white flex items-center justify-center mx-auto shadow-sm">
-                  <Cloud className="h-5 w-5 text-amber-300" />
-                </div>
-                <h4 className="text-base font-extrabold text-[#16322B]">
-                  Sign In to Build Your Portable Traveler Profile
-                </h4>
-                <p className="text-xs text-[#6B726E] max-w-sm mx-auto">
-                  New accounts start with a 30-second Traveler Profile Quiz so AI recommendations,
-                  pacing, dining & invited trips automatically fit you.
-                </p>
-              </div>
+          <div className="p-6 overflow-y-auto space-y-5">
+            <button
+              type="button"
+              onClick={handleGoogleClick}
+              disabled={authLoading}
+              className="w-full flex items-center justify-center gap-2.5 px-4 py-3 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 font-semibold text-sm hover:opacity-90 disabled:opacity-50 transition"
+            >
+              <LogIn className="h-4 w-4" />
+              Continue with Google
+            </button>
 
-              <button
-                type="button"
-                disabled={!configured || authBusy}
-                onClick={handleGoogleClick}
-                className="w-full inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-[#16322B] hover:bg-[#1E443B] disabled:opacity-50 text-white text-xs font-extrabold shadow-sm transition"
-              >
-                {authBusy ? (
-                  <RefreshCw className="h-4 w-4 animate-spin" />
-                ) : (
-                  <LogIn className="h-4 w-4 text-amber-300" />
-                )}
-                <span>{authBusy ? 'Connecting...' : 'Continue with Google'}</span>
-              </button>
+            <div className="relative flex items-center justify-center">
+              <div className="border-t border-slate-200 dark:border-slate-800 w-full" />
+              <span className="px-3 text-xs uppercase tracking-wider text-slate-400 bg-white dark:bg-slate-900 shrink-0">
+                or email
+              </span>
+              <div className="border-t border-slate-200 dark:border-slate-800 w-full" />
+            </div>
 
-              <div className="relative flex items-center justify-center">
-                <div className="border-t border-[#E7E1D6] w-full" />
-                <span className="bg-white px-3 text-[10px] font-extrabold uppercase tracking-wider text-[#6B726E] shrink-0">
-                  or use Email & Password
-                </span>
-                <div className="border-t border-[#E7E1D6] w-full" />
-              </div>
-
-              <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#FAF8F4] border border-[#E7E1D6]">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAuthMode('signin');
-                    clearFeedback();
-                  }}
-                  className={`py-1.5 rounded-lg text-xs font-extrabold transition ${
-                    authMode === 'signin'
-                      ? 'bg-white text-[#16322B] shadow-xs'
-                      : 'text-[#6B726E] hover:text-[#16322B]'
-                  }`}
-                >
-                  Sign In
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAuthMode('signup');
-                    clearFeedback();
-                  }}
-                  className={`py-1.5 rounded-lg text-xs font-extrabold transition ${
-                    authMode === 'signup'
-                      ? 'bg-white text-[#16322B] shadow-xs'
-                      : 'text-[#6B726E] hover:text-[#16322B]'
-                  }`}
-                >
-                  Create Account
-                </button>
-              </div>
-
-              <form onSubmit={handleEmailSubmit} className="space-y-2.5">
-                {authMode === 'signup' && (
-                  <div className="relative">
-                    <User className="h-3.5 w-3.5 text-[#6B726E] absolute left-3 top-3" />
-                    <input
-                      type="text"
-                      value={displayName}
-                      onChange={(e) => setDisplayName(e.target.value)}
-                      placeholder="Your Name (e.g., Sam Barclay)"
-                      className="w-full pl-9 pr-3 py-2 rounded-xl border border-[#E7E1D6] bg-[#FAF8F4] text-xs font-bold text-[#16322B]"
-                    />
-                  </div>
-                )}
-
+            <form onSubmit={handleEmailAuthSubmit} className="space-y-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                  Email Address
+                </label>
                 <div className="relative">
-                  <Mail className="h-3.5 w-3.5 text-[#6B726E] absolute left-3 top-3" />
+                  <Mail className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
                     type="email"
-                    required
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    placeholder="Email address"
-                    className="w-full pl-9 pr-3 py-2 rounded-xl border border-[#E7E1D6] bg-[#FAF8F4] text-xs font-bold text-[#16322B]"
+                    placeholder="you@example.com"
+                    className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500"
                   />
                 </div>
+              </div>
 
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                  Password
+                </label>
                 <div className="relative">
-                  <Lock className="h-3.5 w-3.5 text-[#6B726E] absolute left-3 top-3" />
+                  <Lock className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
                     type="password"
-                    required
-                    minLength={6}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    placeholder={
-                      authMode === 'signup'
-                        ? 'Create password (min 6 characters)'
-                        : 'Password'
-                    }
-                    className="w-full pl-9 pr-3 py-2 rounded-xl border border-[#E7E1D6] bg-[#FAF8F4] text-xs font-bold text-[#16322B]"
+                    placeholder="At least 6 characters"
+                    className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500"
                   />
                 </div>
+              </div>
 
-                <div className="flex items-center justify-between gap-2 pt-1">
-                  {authMode === 'signin' ? (
-                    <button
-                      type="button"
-                      disabled={!configured || authBusy}
-                      onClick={handleForgotPassword}
-                      className="inline-flex items-center gap-1 text-[11px] font-bold text-[#C85A32] hover:underline disabled:opacity-40"
-                    >
-                      <KeyRound className="h-3 w-3" />
-                      Forgot Password?
-                    </button>
-                  ) : (
-                    <span className="text-[11px] text-[#6B726E] inline-flex items-center gap-1">
-                      <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
-                      Portable profile included
-                    </span>
-                  )}
-
-                  <button
-                    type="submit"
-                    disabled={!configured || authBusy}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#C85A32] hover:bg-[#B24D29] disabled:opacity-50 text-white text-xs font-extrabold shadow-sm"
-                  >
-                    {authMode === 'signup' ? 'Create Account' : 'Sign In with Email'}
-                    <ArrowRight className="h-3.5 w-3.5" />
-                  </button>
+              {authError && (
+                <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-xs text-rose-700 dark:text-rose-300">
+                  {authError}
                 </div>
-              </form>
-            </div>
+              )}
 
-            <div className="rounded-2xl bg-[#FAF8F4] border border-[#E7E1D6] p-3.5 flex flex-wrap items-center justify-between gap-2">
-              <div className="text-[11px] text-[#6B726E]">
-                <strong className="text-[#16322B]">Testing Roamly locally?</strong> Reset to a
-                blank Scotland slate or load the rich Highlands demo anytime.
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    onStartCleanSlate?.();
-                    onClose();
-                  }}
-                  className="px-2.5 py-1.5 rounded-xl bg-white border border-[#E7E1D6] hover:border-[#16322B] text-[11px] font-extrabold text-[#16322B]"
-                >
-                  Clean Slate Scotland
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onLoadScotlandDemo?.();
-                    onClose();
-                  }}
-                  className="px-2.5 py-1.5 rounded-xl bg-amber-100 border border-amber-300 hover:bg-amber-200 text-[11px] font-extrabold text-amber-950"
-                >
-                  Load Sample Demo
-                </button>
-              </div>
+              <button
+                type="submit"
+                disabled={authLoading}
+                className="w-full py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-semibold text-sm disabled:opacity-50 transition"
+              >
+                {authLoading
+                  ? 'Please wait...'
+                  : authMode === 'signup'
+                  ? 'Create Free Account'
+                  : 'Sign In'}
+              </button>
+            </form>
+
+            <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthMode(authMode === 'signin' ? 'signup' : 'signin');
+                  setAuthError('');
+                }}
+                className="text-teal-700 dark:text-teal-400 font-semibold hover:underline"
+              >
+                {authMode === 'signin'
+                  ? 'Need an account? Sign up'
+                  : 'Already have an account? Sign in'}
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenLegal?.('privacy')}
+                className="hover:underline"
+              >
+                Privacy & Terms
+              </button>
             </div>
           </div>
         ) : (
-          <div className="space-y-4">
-            {/* Signed-In User Banner */}
-            <div className="rounded-2xl bg-white border border-emerald-300 p-4 flex flex-wrap items-center justify-between gap-3 shadow-xs">
-              <div className="flex items-center gap-3 min-w-0">
-                {user.photoURL ? (
-                  <img
-                    src={user.photoURL}
-                    alt={user.displayName}
-                    className="h-10 w-10 rounded-full border-2 border-[#16322B] object-cover shrink-0"
-                  />
-                ) : (
-                  <div className="h-10 w-10 rounded-full bg-[#16322B] text-white text-xs font-extrabold flex items-center justify-center shrink-0">
-                    {(user.displayName || 'RT').slice(0, 2).toUpperCase()}
-                  </div>
-                )}
-                <div className="min-w-0">
-                  <div className="text-sm font-extrabold text-[#16322B] truncate">
-                    {userProfile?.name || user.displayName}
-                  </div>
-                  <div className="text-[11px] font-semibold text-[#6B726E] truncate">
-                    {user.email} ·{' '}
-                    {user.provider?.includes('google') ? 'Google Account ✓' : 'Email Account ✓'}
-                  </div>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={onSignOut}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#E7E1D6] bg-[#FAF8F4] hover:border-rose-300 hover:text-rose-700 text-xs font-bold text-[#16322B]"
-              >
-                <LogOut className="h-3.5 w-3.5" />
-                Sign Out
-              </button>
+          <>
+            {/* Signed-In Navigation Tabs */}
+            <div className="flex border-b border-slate-200 dark:border-slate-800 px-6 bg-white dark:bg-slate-900 gap-2">
+              {[
+                { id: 'account', label: 'Profile & Sync', icon: User },
+                { id: 'sharing', label: 'Sharing & Roles', icon: Users },
+                { id: 'security', label: 'Privacy & Vault', icon: Lock },
+              ].map((tab) => {
+                const Icon = tab.icon;
+                const active = activeTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setActiveTab(tab.id)}
+                    className={`flex items-center gap-1.5 px-3 py-3 text-xs font-semibold border-b-2 transition ${
+                      active
+                        ? 'border-teal-600 text-teal-700 dark:text-teal-300'
+                        : 'border-transparent text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5" />
+                    {tab.label}
+                  </button>
+                );
+              })}
             </div>
 
-            {/* NEW v35.7: PORTABLE TRAVELER PROFILE CARD (QUIZ, TRANSFER & CONNECT) */}
-            <div className="rounded-2xl bg-amber-50/60 border border-amber-300 p-4 space-y-3">
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <div>
-                  <div className="text-xs font-extrabold text-[#16322B] flex items-center gap-1.5">
-                    <Sparkles className="h-3.5 w-3.5 text-[#C85A32]" />
-                    <span>My Portable Traveler Profile (Travel DNA)</span>
+            <div className="p-6 overflow-y-auto space-y-5 flex-1">
+              {/* Email Verification Alert */}
+              {needsEmailVerification && (
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800">
+                  <div className="flex items-start gap-2.5">
+                    <ShieldAlert className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                    <div className="text-xs text-amber-900 dark:text-amber-200">
+                      <span className="font-semibold">Verify your email</span> to protect account
+                      recovery and shared-trip access.
+                    </div>
                   </div>
-                  <p className="text-[11px] text-[#6B726E] mt-0.5">
-                    {userProfile
-                      ? `${userProfile.pace} Pace · ${userProfile.rhythm} · ${userProfile.budgetTier} · Seat: ${userProfile.seatPref || 'Window'}`
-                      : 'Take the 30-second quiz so AI optimization & invited itineraries automatically match you!'}
-                  </p>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onOpenProfileQuiz?.();
-                  }}
-                  className="shrink-0 inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#16322B] hover:bg-[#1E443B] text-white text-[11px] font-extrabold shadow-xs"
-                >
-                  <Sparkles className="h-3 w-3 text-amber-300" />
-                  {userProfile ? 'Retake Quiz' : 'Start Profile Quiz'}
-                </button>
-              </div>
-
-              {userProfile && (
-                <div className="flex flex-wrap gap-1">
-                  {(userProfile.interests || []).slice(0, 5).map((tag) => (
-                    <span
-                      key={tag}
-                      className="px-2 py-0.5 rounded-full bg-white border border-amber-200 text-[10px] font-bold text-[#16322B]"
-                    >
-                      {tag}
-                    </span>
-                  ))}
-                  {(userProfile.foodGenres || []).slice(0, 3).map((food) => (
-                    <span
-                      key={food}
-                      className="px-2 py-0.5 rounded-full bg-white border border-amber-200 text-[10px] font-bold text-[#C85A32]"
-                    >
-                      🍽 {food}
-                    </span>
-                  ))}
-                  {(userProfile.dietary || [])
-                    .filter((d) => d !== 'No Restrictions')
-                    .map((diet) => (
-                      <span
-                        key={diet}
-                        className="px-2 py-0.5 rounded-full bg-rose-50 border border-rose-200 text-[10px] font-bold text-rose-900"
-                      >
-                        {diet}
-                      </span>
-                    ))}
-                </div>
-              )}
-
-              {/* Transfer & Connect Action Strip */}
-              <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                {userProfile && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={handleCopyTransferCode}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white border border-amber-300 hover:border-[#16322B] text-[11px] font-extrabold text-[#16322B]"
-                    >
-                      {copiedProfileCode ? (
-                        <>
-                          <Check className="h-3 w-3 text-emerald-600" /> Code Copied!
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="h-3 w-3 text-[#C85A32]" /> Copy Transfer Code
-                        </>
-                      )}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onConnectProfileToTrip?.()}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-emerald-50 border border-emerald-300 hover:bg-emerald-100 text-[11px] font-extrabold text-emerald-950"
-                    >
-                      <UserCheck className="h-3 w-3 text-emerald-700" />
-                      Connect Profile to This Trip
-                    </button>
-                  </>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setShowProfileImport((v) => !v)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white border border-[#E7E1D6] hover:border-[#16322B] text-[11px] font-bold text-[#6B726E] hover:text-[#16322B]"
-                >
-                  <Upload className="h-3 w-3" />
-                  {showProfileImport ? 'Cancel Import' : 'Import Transfer Code'}
-                </button>
-              </div>
-
-              {showProfileImport && (
-                <div className="pt-2 border-t border-amber-200 space-y-2">
-                  <textarea
-                    rows={2}
-                    value={profileImportText}
-                    onChange={(e) => setProfileImportText(e.target.value)}
-                    placeholder="Paste ROAMLY-PROFILE:... code to transfer a Traveler Profile into this account"
-                    className="w-full p-2 rounded-xl border border-amber-300 bg-white font-mono text-[11px] text-[#16322B]"
-                  />
                   <button
                     type="button"
-                    disabled={authBusy || !profileImportText.trim()}
-                    onClick={handleImportProfileSubmit}
-                    className="px-3 py-1.5 rounded-xl bg-[#16322B] disabled:opacity-40 text-white text-[11px] font-extrabold"
+                    onClick={handleResendVerify}
+                    disabled={verificationSent}
+                    className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold shrink-0 disabled:opacity-60 transition"
                   >
-                    Import & Save Portable Profile
+                    {verificationSent ? 'Sent!' : 'Resend Link'}
                   </button>
                 </div>
               )}
-            </div>
 
-            {/* Active Shared Cloud Trip Card + 1-Click Sync Now + Relative Timestamp */}
-            {activeCloudTripId ? (
-              <div className="rounded-2xl bg-gradient-to-br from-[#16322B] to-[#234A40] text-white p-4 space-y-3 shadow-sm">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-emerald-200">
-                    <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
-                    <span>
-                      Cloud Sync: {syncStatus} · {syncedAgoLabel}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-2">
+              {/* TAB 1: PROFILE & CLOUD SYNC */}
+              {activeTab === 'account' && (
+                <div className="space-y-4">
+                  {/* Live Sync Status Card */}
+                  <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="space-y-0.5">
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`h-2 w-2 rounded-full ${
+                            syncStatus === 'error'
+                              ? 'bg-rose-500'
+                              : syncStatus === 'syncing'
+                              ? 'bg-amber-500 animate-pulse'
+                              : 'bg-emerald-500'
+                          }`}
+                        />
+                        <span className="text-sm font-semibold text-slate-900 dark:text-white">
+                          Cloud Sync{' '}
+                          {syncStatus === 'syncing'
+                            ? 'in progress...'
+                            : syncStatus === 'error'
+                            ? 'needs attention'
+                            : 'Active'}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                        <Clock className="h-3.5 w-3.5" />
+                        Last synced: {formatRelativeTime(lastSyncedAt)}
+                      </p>
+                    </div>
                     <button
                       type="button"
-                      disabled={syncingNow || authBusy}
-                      onClick={handleForceSync}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-[11px] font-extrabold text-white"
-                      title="Force push your latest edits to Cloud Firestore immediately"
+                      onClick={() => onSyncNow?.()}
+                      disabled={syncStatus === 'syncing'}
+                      className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold disabled:opacity-50 transition"
                     >
                       <RefreshCw
-                        className={`h-3 w-3 ${syncingNow ? 'animate-spin' : ''}`}
+                        className={`h-3.5 w-3.5 ${syncStatus === 'syncing' ? 'animate-spin' : ''}`}
                       />
-                      {syncingNow ? 'Syncing...' : 'Sync Now'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={onLeaveCloudTrip}
-                      className="text-[11px] font-bold text-emerald-200 hover:text-white underline"
-                    >
-                      Work Offline
+                      Sync Now
                     </button>
                   </div>
-                </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-2 bg-white/10 border border-white/15 rounded-xl p-3">
-                  <div>
-                    <div className="text-[10px] font-bold uppercase text-emerald-200">
-                      Trip Invite Code
-                    </div>
-                    <div className="text-base sm:text-lg font-black tracking-wider font-mono">
-                      {activeCloudTripId}
-                    </div>
-                  </div>
-
-                  <div className="flex flex-wrap gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => copyText(activeCloudTripId, setCopiedCode)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-xs font-extrabold"
-                    >
-                      {copiedCode ? (
-                        <>
-                          <Check className="h-3.5 w-3.5 text-emerald-300" /> Copied
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="h-3.5 w-3.5" /> Code
-                        </>
-                      )}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        copyText(buildCloudInviteUrl(activeCloudTripId), setCopiedLink)
-                      }
-                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-[#16322B] text-xs font-extrabold"
-                    >
-                      {copiedLink ? (
-                        <>
-                          <Check className="h-3.5 w-3.5" /> Link Copied!
-                        </>
-                      ) : (
-                        <>
-                          <Link2 className="h-3.5 w-3.5" /> Copy Invite Link
-                        </>
-                      )}
-                    </button>
-                  </div>
-                </div>
-
-                {cloudMeta?.lastEditedBy?.name && (
-                  <div className="text-[11px] text-emerald-100/90">
-                    Last updated by <strong>{cloudMeta.lastEditedBy.name}</strong> ·{' '}
-                    {formatRelativeTime(cloudMeta.lastEditedBy.at)}
-                  </div>
-                )}
-
-                {collaborators.length > 0 && (
-                  <div className="pt-2 border-t border-white/15 space-y-1.5">
-                    <div className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-200 flex items-center gap-1">
-                      <Users className="h-3 w-3" />
-                      <span>Signed-In Collaborators ({collaborators.length})</span>
-                    </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {collaborators.map((col) => (
+                  {/* Portable Traveler Profile Card */}
+                  <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="flex items-center gap-3">
                         <div
-                          key={col.uid}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/15 text-[11px] font-bold"
+                          className="h-11 w-11 rounded-full flex items-center justify-center text-white font-bold text-sm shrink-0"
+                          style={{ backgroundColor: userProfile?.avatarColor || '#0f766e' }}
                         >
-                          {col.photoURL ? (
-                            <img
-                              src={col.photoURL}
-                              alt={col.displayName}
-                              className="h-4 w-4 rounded-full object-cover"
-                            />
-                          ) : null}
-                          <span>{col.displayName}</span>
-                          <span className="text-[9px] uppercase text-amber-300 font-extrabold">
-                            {col.role}
-                          </span>
+                          {(userProfile?.displayName || user.displayName || user.email || 'R')
+                            .slice(0, 2)
+                            .toUpperCase()}
                         </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
-            ) : (
-              <div className="rounded-2xl bg-emerald-50/70 border border-emerald-200 p-4 flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <div className="text-xs font-extrabold text-emerald-950">
-                    Current Trip Is Local-Only
-                  </div>
-                  <p className="text-[11px] text-emerald-900 mt-0.5">
-                    Save it to your cloud account to sync across devices & invite travel buddies.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  disabled={authBusy}
-                  onClick={handleCreate}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#16322B] hover:bg-[#1E443B] text-white text-xs font-extrabold shadow-sm shrink-0"
-                >
-                  <CloudUpload className="h-3.5 w-3.5 text-amber-300" />
-                  Save to Cloud & Share
-                </button>
-              </div>
-            )}
-
-            {/* Join a Friend's Shared Trip (Auto-Connects Your Portable Profile!) */}
-            <form
-              onSubmit={handleJoin}
-              className="rounded-2xl bg-white border border-[#E7E1D6] p-4 space-y-2"
-            >
-              <div>
-                <div className="text-xs font-extrabold text-[#16322B]">
-                  Join an Invited Itinerary (Auto-Connects Your Profile)
-                </div>
-                <p className="text-[11px] text-[#6B726E]">
-                  Entering an invite code connects your portable Traveler Profile directly into
-                  that group's itinerary.
-                </p>
-              </div>
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  value={joinCode}
-                  onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
-                  placeholder="Enter Invite Code (e.g., ROAM-7K2P-9M4X)"
-                  className="flex-1 px-3 py-2 rounded-xl border border-[#E7E1D6] bg-[#FAF8F4] font-mono text-xs font-extrabold uppercase text-[#16322B]"
-                />
-                <button
-                  type="submit"
-                  disabled={authBusy || !joinCode.trim()}
-                  className="inline-flex items-center gap-1 px-4 py-2 rounded-xl bg-[#C85A32] hover:bg-[#B24D29] disabled:opacity-50 text-white text-xs font-extrabold"
-                >
-                  Join <ArrowRight className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            </form>
-
-            {/* My Cloud Trips Manager */}
-            <div className="rounded-2xl bg-white border border-[#E7E1D6] p-4 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="text-xs font-extrabold text-[#16322B]">
-                  My Cloud Trips ({myCloudTrips.length})
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  <button
-                    type="button"
-                    disabled={authBusy}
-                    onClick={() => {
-                      onStartCleanSlate?.();
-                      onClose();
-                    }}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FAF8F4] border border-[#E7E1D6] hover:border-[#16322B] text-[11px] font-extrabold text-[#16322B]"
-                  >
-                    <FilePlus2 className="h-3 w-3 text-[#C85A32]" />
-                    New Clean Scotland Trip
-                  </button>
-                  <button
-                    type="button"
-                    disabled={authBusy}
-                    onClick={() => {
-                      onLoadScotlandDemo?.();
-                      onClose();
-                    }}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-300 hover:bg-amber-100 text-[11px] font-extrabold text-amber-950"
-                  >
-                    <Sparkles className="h-3 w-3 text-[#C85A32]" />
-                    Load Sample Demo
-                  </button>
-                </div>
-              </div>
-
-              {myCloudTrips.length === 0 ? (
-                <p className="text-xs text-[#6B726E] py-2">
-                  No cloud trips saved yet — click <strong>Save to Cloud & Share</strong> above to
-                  save your current itinerary to your profile!
-                </p>
-              ) : (
-                <div className="space-y-2 max-h-56 overflow-y-auto">
-                  {myCloudTrips.map((tr) => {
-                    const isActive = tr.tripId === activeCloudTripId;
-                    const isRenaming = renamingId === tr.tripId;
-                    const isConfirmingDel = confirmDeleteId === tr.tripId;
-
-                    return (
-                      <div
-                        key={tr.tripId}
-                        className={`p-3 rounded-xl border text-xs space-y-2 ${
-                          isActive
-                            ? 'bg-emerald-50/70 border-emerald-300'
-                            : 'bg-[#FAF8F4] border-[#E7E1D6]'
-                        }`}
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          {isRenaming ? (
-                            <div className="flex items-center gap-1.5 flex-1 min-w-[180px]">
-                              <input
-                                type="text"
-                                value={renameDraft}
-                                onChange={(e) => setRenameDraft(e.target.value)}
-                                className="flex-1 px-2.5 py-1 rounded-lg border border-[#16322B] bg-white text-xs font-bold text-[#16322B]"
-                                autoFocus
-                              />
-                              <button
-                                type="button"
-                                onClick={() => handleSaveRename(tr.tripId)}
-                                className="px-2.5 py-1 rounded-lg bg-[#16322B] text-white text-[11px] font-extrabold"
-                              >
-                                Save
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setRenamingId(null)}
-                                className="p-1 text-[#6B726E]"
-                              >
-                                <X className="h-3.5 w-3.5" />
-                              </button>
-                            </div>
-                          ) : (
-                            <div className="min-w-0 flex-1">
-                              <div className="font-extrabold text-[#16322B] truncate">
-                                {tr.title}
-                              </div>
-                              <div className="text-[10px] font-mono font-bold text-[#6B726E]">
-                                {tr.tripId} · {tr.role}
-                              </div>
-                            </div>
-                          )}
-
-                          {!isRenaming && (
-                            <div className="flex items-center gap-1 shrink-0">
-                              <button
-                                type="button"
-                                disabled={isActive || authBusy}
-                                onClick={() => onSwitchCloudTrip?.(tr.tripId)}
-                                className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold ${
-                                  isActive
-                                    ? 'bg-emerald-700 text-white'
-                                    : 'bg-[#16322B] text-white hover:bg-[#1E443B]'
-                                }`}
-                              >
-                                {isActive ? 'Active ✓' : 'Open'}
-                              </button>
-                              <button
-                                type="button"
-                                disabled={authBusy}
-                                onClick={() => {
-                                  setRenamingId(tr.tripId);
-                                  setRenameDraft(tr.title || '');
-                                  setConfirmDeleteId(null);
-                                }}
-                                className="p-1.5 rounded-lg bg-white border border-[#E7E1D6] hover:border-[#16322B] text-[#16322B]"
-                                title="Rename cloud trip"
-                              >
-                                <Edit3 className="h-3 w-3" />
-                              </button>
-                              <button
-                                type="button"
-                                disabled={authBusy}
-                                onClick={() => handleDuplicate(tr.tripId)}
-                                className="p-1.5 rounded-lg bg-white border border-[#E7E1D6] hover:border-[#16322B] text-[#16322B]"
-                                title="Duplicate cloud trip"
-                              >
-                                <Copy className="h-3 w-3" />
-                              </button>
-                              {isConfirmingDel ? (
-                                <button
-                                  type="button"
-                                  disabled={authBusy}
-                                  onClick={() => handleDelete(tr.tripId)}
-                                  className="px-2 py-1 rounded-lg bg-rose-700 text-white text-[10px] font-extrabold"
-                                >
-                                  Confirm?
-                                </button>
-                              ) : (
-                                <button
-                                  type="button"
-                                  disabled={authBusy}
-                                  onClick={() => setConfirmDeleteId(tr.tripId)}
-                                  className="p-1.5 rounded-lg bg-white border border-rose-200 hover:bg-rose-50 text-rose-700"
-                                  title={
-                                    tr.role === 'Owner'
-                                      ? 'Delete cloud trip'
-                                      : 'Remove from my trips'
-                                  }
-                                >
-                                  <Trash2 className="h-3 w-3" />
-                                </button>
-                              )}
-                            </div>
-                          )}
+                        <div>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                              {userProfile?.displayName || user.displayName || 'Traveler Profile'}
+                            </h3>
+                            <span
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold ${modeInfo.badge}`}
+                            >
+                              <ModeIcon className="h-3 w-3" />
+                              {modeInfo.label}
+                            </span>
+                          </div>
+                          <p className="text-xs text-slate-500 dark:text-slate-400">
+                            Auto-connects to every itinerary you create or join
+                          </p>
                         </div>
                       </div>
-                    );
-                  })}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClose?.();
+                          onOpenProfileQuiz?.();
+                        }}
+                        className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition"
+                      >
+                        {userProfile?.completedQuiz ? 'Edit Profile / Mode' : 'Take Profile Quiz'}
+                      </button>
+                    </div>
+
+                    {userProfile?.completedQuiz ? (
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                        <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/60">
+                          <span className="text-[10px] uppercase tracking-wide text-slate-400 block">
+                            Pace
+                          </span>
+                          <span className="font-semibold text-slate-800 dark:text-slate-200 capitalize">
+                            {userProfile.pace || 'Balanced'}
+                          </span>
+                        </div>
+                        <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/60">
+                          <span className="text-[10px] uppercase tracking-wide text-slate-400 block">
+                            Mornings
+                          </span>
+                          <span className="font-semibold text-slate-800 dark:text-slate-200 capitalize">
+                            {userProfile.morningRhythm || 'Standard'}
+                          </span>
+                        </div>
+                        <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/60">
+                          <span className="text-[10px] uppercase tracking-wide text-slate-400 block">
+                            Tier
+                          </span>
+                          <span className="font-semibold text-slate-800 dark:text-slate-200 capitalize">
+                            {userProfile.budgetTier || 'Mid-Range'}
+                          </span>
+                        </div>
+                        <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/60">
+                          <span className="text-[10px] uppercase tracking-wide text-slate-400 block">
+                            Dietary
+                          </span>
+                          <span className="font-semibold text-slate-800 dark:text-slate-200 truncate block">
+                            {userProfile.dietaryNeeds?.length
+                              ? userProfile.dietaryNeeds.join(', ')
+                              : 'None'}
+                          </span>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="p-3 rounded-lg bg-teal-50 dark:bg-teal-950/30 border border-teal-200 dark:border-teal-800 text-xs text-teal-800 dark:text-teal-200">
+                        Complete the 60-second quiz to personalize AI routing, dining alerts, and
+                        your Essential / Full Co-Pilot / VIP interface mode.
+                      </div>
+                    )}
+
+                    {/* Transfer Code Controls */}
+                    <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                      <button
+                        type="button"
+                        disabled={!transferCode}
+                        onClick={() => handleCopy(transferCode, 'dna')}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 disabled:opacity-40 transition"
+                      >
+                        {copiedKey === 'dna' ? (
+                          <>
+                            <Check className="h-3.5 w-3.5 text-emerald-600" />
+                            Transfer Code Copied
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="h-3.5 w-3.5" />
+                            Copy Transfer Code
+                          </>
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setImportOpen((prev) => !prev)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition"
+                      >
+                        <Upload className="h-3.5 w-3.5" />
+                        Import Profile Code
+                      </button>
+                    </div>
+
+                    {importOpen && (
+                      <div className="space-y-2 pt-1">
+                        <div className="flex gap-2">
+                          <input
+                            type="text"
+                            value={importCode}
+                            onChange={(e) => setImportCode(e.target.value)}
+                            placeholder="Paste ROAM-DNA-... transfer code"
+                            className="flex-1 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500"
+                          />
+                          <button
+                            type="button"
+                            onClick={handleImportSubmit}
+                            className="px-3.5 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold transition"
+                          >
+                            Apply
+                          </button>
+                        </div>
+                        {importStatus && (
+                          <p className="text-xs text-teal-700 dark:text-teal-300">{importStatus}</p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Sign Out */}
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={() => onSignOut?.()}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+                    >
+                      <LogOut className="h-3.5 w-3.5" />
+                      Sign Out
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* TAB 2: SHARING, HOST MODE & COLLABORATOR ROLES */}
+              {activeTab === 'sharing' && (
+                <div className="space-y-4">
+                  {/* Host Mode Toggle */}
+                  <div className="p-4 rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50/60 dark:bg-amber-950/20 flex items-center justify-between gap-4">
+                    <div className="space-y-0.5">
+                      <div className="flex items-center gap-2">
+                        {hostMode ? (
+                          <EyeOff className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+                        ) : (
+                          <Eye className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+                        )}
+                        <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                          Host Mode (Hide Prices & Costs)
+                        </h3>
+                      </div>
+                      <p className="text-xs text-slate-600 dark:text-slate-400">
+                        Masks hotel totals, activity pricing, and budget breakdowns for white-glove
+                        client sharing or surprise trips.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={hostMode}
+                      disabled={!isOwner}
+                      onClick={() => onToggleHostMode?.(!hostMode)}
+                      className={`relative inline-flex h-6 w-11 shrink-0 rounded-full border-2 border-transparent transition-colors disabled:opacity-40 ${
+                        hostMode ? 'bg-amber-600' : 'bg-slate-300 dark:bg-slate-700'
+                      }`}
+                    >
+                      <span
+                        className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${
+                          hostMode ? 'translate-x-5' : 'translate-x-0'
+                        }`}
+                      />
+                    </button>
+                  </div>
+
+                  {/* Active Trip Invite Code & Revoke */}
+                  <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                          Active Trip Invite Code
+                        </h3>
+                        <p className="text-xs text-slate-500 dark:text-slate-400">
+                          Zero-PII link: passports, KTN, and personal vault notes are never shared.
+                        </p>
+                      </div>
+                      <Key className="h-4 w-4 text-slate-400 shrink-0" />
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <code className="px-3 py-2 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-mono font-bold text-slate-800 dark:text-slate-200">
+                        {activeTrip?.shareCode || activeTrip?.id || 'Local Trip (Sync to share)'}
+                      </code>
+
+                      {activeTrip?.shareCode && (
+                        <button
+                          type="button"
+                          onClick={() => handleCopy(activeTrip.shareCode, 'shareCode')}
+                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-semibold hover:opacity-90 transition"
+                        >
+                          {copiedKey === 'shareCode' ? (
+                            <>
+                              <Check className="h-3.5 w-3.5" />
+                              Copied
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="h-3.5 w-3.5" />
+                              Copy Code
+                            </>
+                          )}
+                        </button>
+                      )}
+
+                      {isOwner && activeTrip?.shareCode && (
+                        <button
+                          type="button"
+                          onClick={handleRevokeClick}
+                          disabled={revokingCode}
+                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-rose-300 dark:border-rose-800 text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/30 text-xs font-semibold disabled:opacity-50 transition"
+                        >
+                          <RefreshCw className={`h-3.5 w-3.5 ${revokingCode ? 'animate-spin' : ''}`} />
+                          Revoke & Rotate Code
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Collaborator Roles */}
+                  <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                        Trip Collaborators ({collaborators.length})
+                      </h3>
+                      <span className="text-[11px] text-slate-400">
+                        {isOwner ? 'Owner controls active' : 'View-only permissions'}
+                      </span>
+                    </div>
+
+                    {collaborators.length === 0 ? (
+                      <p className="text-xs text-slate-500 dark:text-slate-400 py-2">
+                        No other travelers have joined this cloud itinerary yet. Share the invite
+                        code above to link their Portable Traveler Profiles.
+                      </p>
+                    ) : (
+                      <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                        {collaborators.map((member) => {
+                          const isSelf = member.uid === user.uid;
+                          const isTripOwner = member.role === 'owner';
+                          return (
+                            <div
+                              key={member.uid || member.email}
+                              className="py-2.5 flex items-center justify-between gap-3"
+                            >
+                              <div className="min-w-0">
+                                <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                                  {member.displayName || member.email || 'Traveler'}
+                                  {isSelf && ' (You)'}
+                                </p>
+                                <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                                  {member.email || member.uid}
+                                </p>
+                              </div>
+
+                              <div className="flex items-center gap-2 shrink-0">
+                                {isTripOwner ? (
+                                  <span className="px-2.5 py-1 rounded-md bg-teal-100 dark:bg-teal-900/40 text-teal-800 dark:text-teal-300 text-[11px] font-semibold">
+                                    Owner
+                                  </span>
+                                ) : isOwner ? (
+                                  <>
+                                    <select
+                                      value={member.role || 'viewer'}
+                                      onChange={(e) =>
+                                        onUpdateCollaboratorRole?.(member.uid, e.target.value)
+                                      }
+                                      className="px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-800 dark:text-slate-200"
+                                    >
+                                      <option value="editor">Editor</option>
+                                      <option value="viewer">Viewer</option>
+                                    </select>
+                                    <button
+                                      type="button"
+                                      onClick={() => onRemoveCollaborator?.(member.uid)}
+                                      title="Remove collaborator"
+                                      className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition"
+                                    >
+                                      <UserMinus className="h-4 w-4" />
+                                    </button>
+                                  </>
+                                ) : (
+                                  <span className="px-2.5 py-1 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[11px] font-semibold capitalize">
+                                    {member.role || 'viewer'}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* TAB 3: PRIVACY, PRIVATE VAULT & DELETE ACCOUNT */}
+              {activeTab === 'security' && (
+                <div className="space-y-4">
+                  {/* Private Vault Guarantee */}
+                  <div className="p-4 rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/60 dark:bg-emerald-950/20 flex items-start gap-3">
+                    <ShieldCheck className="h-5 w-5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                    <div className="space-y-1 text-xs">
+                      <h3 className="font-bold text-slate-900 dark:text-white text-sm">
+                        Isolated Private Document Vault
+                      </h3>
+                      <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
+                        Passport numbers, Known Traveler Numbers (KTN), Global Entry IDs, medevac
+                        policy numbers, and concierge phone lines are stored exclusively under your
+                        private account path (<code className="font-mono">users/&#123;uid&#125;</code>)
+                        and automatically stripped before any itinerary is synced or shared.
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Legal & Compliance */}
+                  <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5">
+                      <FileText className="h-4 w-4 text-slate-500" />
+                      <div>
+                        <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                          Legal & Data Practices
+                        </h3>
+                        <p className="text-xs text-slate-500 dark:text-slate-400">
+                          Review how Roamly protects client data and intellectual property.
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => onOpenLegal?.('privacy')}
+                        className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition"
+                      >
+                        Privacy Policy
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onOpenLegal?.('terms')}
+                        className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition"
+                      >
+                        Terms of Service
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Danger Zone: 1-Click Account Deletion */}
+                  <div className="p-4 rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50/40 dark:bg-rose-950/20 space-y-3">
+                    <div className="flex items-start gap-2.5">
+                      <AlertTriangle className="h-5 w-5 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+                      <div className="space-y-1">
+                        <h3 className="text-sm font-bold text-rose-900 dark:text-rose-200">
+                          Delete Account & Cloud Data
+                        </h3>
+                        <p className="text-xs text-rose-800/80 dark:text-rose-300/80">
+                          Permanently deletes your Roamly profile, private vault documents, and
+                          owned cloud trips. This action cannot be undone.
+                        </p>
+                      </div>
+                    </div>
+
+                    {!deleteStepOpen ? (
+                      <button
+                        type="button"
+                        onClick={() => setDeleteStepOpen(true)}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold transition"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        Delete My Account
+                      </button>
+                    ) : (
+                      <div className="space-y-2.5 pt-2 border-t border-rose-200 dark:border-rose-900">
+                        <label className="block text-xs font-semibold text-rose-900 dark:text-rose-200">
+                          Type <span className="font-mono underline">DELETE</span> to permanently
+                          erase your account:
+                        </label>
+                        <div className="flex flex-wrap gap-2">
+                          <input
+                            type="text"
+                            value={deleteConfirmInput}
+                            onChange={(e) => setDeleteConfirmInput(e.target.value)}
+                            placeholder="DELETE"
+                            className="flex-1 min-w-[160px] px-3 py-2 rounded-lg border border-rose-300 dark:border-rose-800 bg-white dark:bg-slate-900 text-xs font-mono text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-rose-500"
+                          />
+                          <button
+                            type="button"
+                            disabled={
+                              deleteLoading || deleteConfirmInput.trim().toUpperCase() !== 'DELETE'
+                            }
+                            onClick={handleDeleteAccountConfirm}
+                            className="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold disabled:opacity-40 transition"
+                          >
+                            {deleteLoading ? 'Deleting...' : 'Confirm Deletion'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDeleteStepOpen(false);
+                              setDeleteConfirmInput('');
+                              setDeleteError('');
+                            }}
+                            className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                        {deleteError && (
+                          <p className="text-xs text-rose-700 dark:text-rose-300">{deleteError}</p>
+                        )}
+                      </div>
+                    )}
+                  </div>
                 </div>
               )}
             </div>
-          </div>
+          </>
         )}
       </div>
-    </ModalShell>
+    </div>
   );
 }
+
+export default AccountAndSyncModal;

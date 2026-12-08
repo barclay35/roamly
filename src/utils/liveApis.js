@@ -1,7 +1,7 @@
 // ============================================================================
-// Roamly v35.6 — Live Global FX (8 Currencies via Frankfurter ECB),
-// Coordinate-Aware Open-Meteo Weather, Shareable URLs, Scottish Phrasebook,
-// Passport 6-Month Guard & Region-Profile-Aware Trip Health Diagnostics
+// Roamly v35.8 — Live Global FX (8 Currencies via Frankfurter ECB),
+// Coordinate-Aware Open-Meteo Weather, ZERO-PII Shareable URLs (with Host Mode
+// Cost Hiding!), Scottish Phrasebook, Passport Guard & Trip Health Diagnostics
 // File: src/utils/liveApis.js
 // ============================================================================
 
@@ -18,6 +18,7 @@ import {
   buildSmartPackingAndCountdown,
 } from '../engines/scheduleEngine';
 import { computeTripBudget } from '../engines/loyaltyBudget';
+import { stripPiiForSharedTrip } from './cloudSync';
 
 // ----------------------------------------------------------------------------
 // 1. CURATED SCOTLAND CITIES FOR "+ ADD DESTINATION CITY" BUILDER
@@ -172,7 +173,6 @@ export const fetchLiveFxRates = async () => {
 
 // ----------------------------------------------------------------------------
 // 3. LIVE WEATHER & SUNRISE/SUNSET SYNC (Open-Meteo API — Self-Contained Geo)
-// Accepts city objects ({ name, coords }) or plain city name strings.
 // ----------------------------------------------------------------------------
 const mapWmoToCondition = (code, rainChance) => {
   if (rainChance >= 50 || (code >= 51 && code <= 99)) return 'rain';
@@ -256,7 +256,7 @@ export const fetchLiveCityWeather = async (cityInputs = []) => {
 };
 
 // ----------------------------------------------------------------------------
-// 4. 1-CLICK SHAREABLE TRIP URL (Lean, Vote-Free UTF-8 Safe Base64 Hash)
+// 4. PRIVACY-HARDENED SHAREABLE TRIP URL (ZERO PII + HOST MODE SUPPORT!)
 // ----------------------------------------------------------------------------
 const utf8ToBase64Url = (str) => {
   const bytes = new TextEncoder().encode(str);
@@ -279,30 +279,48 @@ const base64UrlToUtf8 = (b64) => {
   return new TextDecoder().decode(bytes);
 };
 
-export const buildShareableTripUrl = (state) => {
+export const buildShareableTripUrl = (state, opts = {}) => {
+  const piiSafe = stripPiiForSharedTrip(state);
+  const hideCosts = Boolean(opts.hideCosts || state.hostHideCosts);
+
+  const sanitizedWallet = (piiSafe.wallet || []).map((w) =>
+    hideCosts ? { ...w, costUSD: 0 } : w
+  );
+
   const compactSnapshot = {
-    tripTitle: state.tripTitle,
-    startDate: state.startDate,
-    destinationId: state.destinationId || 'scotland',
-    countryContext: state.countryContext || 'Scotland',
-    regionProfile: state.regionProfile,
-    currency: state.currency,
-    budgetCapUSD: state.budgetCapUSD,
-    arrivalHub: state.arrivalHub,
-    departureHub: state.departureHub,
-    cities: state.cities,
-    customHotels: state.customHotels || [],
-    travelers: state.travelers,
-    careAddOns: state.careAddOns,
-    days: state.days,
-    wallet: state.wallet,
-    expenses: state.expenses,
-    stopStatuses: state.stopStatuses,
-    memories: state.memories,
+    tripTitle: piiSafe.tripTitle,
+    startDate: piiSafe.startDate,
+    destinationId: piiSafe.destinationId || 'scotland',
+    countryContext: piiSafe.countryContext || 'Scotland',
+    regionProfile: piiSafe.regionProfile,
+    currency: piiSafe.currency,
+    hostHideCosts: hideCosts,
+    celebrationNote: piiSafe.celebrationNote || '',
+    budgetCapUSD: hideCosts ? 0 : piiSafe.budgetCapUSD,
+    arrivalHub: piiSafe.arrivalHub,
+    departureHub: piiSafe.departureHub,
+    cities: piiSafe.cities,
+    customHotels: (piiSafe.customHotels || []).map((h) =>
+      hideCosts ? { ...h, nightlyUSD: 0 } : h
+    ),
+    travelers: piiSafe.travelers,
+    careAddOns: piiSafe.careAddOns,
+    days: (piiSafe.days || []).map((d) => ({
+      ...d,
+      stops: (d.stops || []).map((s) =>
+        hideCosts ? { ...s, costUSD: undefined } : s
+      ),
+    })),
+    wallet: sanitizedWallet,
+    expenses: hideCosts ? [] : piiSafe.expenses,
+    stopStatuses: piiSafe.stopStatuses,
+    memories: piiSafe.memories,
   };
+
   const encoded = utf8ToBase64Url(JSON.stringify(compactSnapshot));
   const base = `${window.location.origin}${window.location.pathname}`;
-  return `${base}#roamly=${encoded}`;
+  const query = opts.vipView ? '?view=vip' : '';
+  return `${base}${query}#roamly=${encoded}`;
 };
 
 export const readSharedTripFromHash = () => {
@@ -546,18 +564,20 @@ export const computeTripHealthAlerts = (state) => {
     });
   });
 
-  const cap = Number(state.budgetCapUSD) || 0;
-  if (cap > 0) {
-    const budget = computeTripBudget(state);
-    if (budget.totalEstimatedCashUSD > cap) {
-      alerts.push({
-        id: 'hl_budget_cap',
-        severity: 'medium',
-        category: 'Budget Cap',
-        title: 'Estimated trip exceeds your target budget cap',
-        detail: `Estimated $${budget.totalEstimatedCashUSD.toLocaleString()} vs. target cap $${cap.toLocaleString()} — try burning points on a hotel!`,
-        target: { tab: 'budget' },
-      });
+  if (!state.hostHideCosts) {
+    const cap = Number(state.budgetCapUSD) || 0;
+    if (cap > 0) {
+      const budget = computeTripBudget(state);
+      if (budget.totalEstimatedCashUSD > cap) {
+        alerts.push({
+          id: 'hl_budget_cap',
+          severity: 'medium',
+          category: 'Budget Cap',
+          title: 'Estimated trip exceeds your target budget cap',
+          detail: `Estimated $${budget.totalEstimatedCashUSD.toLocaleString()} vs. target cap $${cap.toLocaleString()} — try burning points on a hotel!`,
+          target: { tab: 'budget' },
+        });
+      }
     }
   }
 

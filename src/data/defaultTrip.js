@@ -1,6 +1,7 @@
 // ============================================================================
-// Roamly v35.7 — Clean Slate Scotland Trip Builder (Portable Profile-Aware!)
-// + Optional Sample Scotland Demo
+// Roamly v35.8 — Clean Slate, 3 Starter Trip Templates, Sample Demo,
+// First-Time Flyer Guide, Hidden-Fee Watchlist, Host Mode, FBO/Chauffeur &
+// White-Glove Protection Defaults
 // File: src/data/defaultTrip.js
 // ============================================================================
 
@@ -37,11 +38,98 @@ export const createDefaultCareAddOns = () => ({
   photo: { ...EXTRA_ADDON_DEFAULTS.photo },
 });
 
-/**
- * Clean Slate Scotland Trip — automatically inherits the signed-in user's
- * Portable Traveler Profile (pace, rhythm, interests, food genres, dietary,
- * seat preference & bio) whenever available!
- */
+export const createDefaultVipProtection = () => ({
+  medevacProvider: '',
+  medevacMemberId: '',
+  medevacHotline: '',
+  cardConciergeName: '',
+  cardConciergePhone: '',
+  advisorName: '',
+  advisorContact: '',
+});
+
+// Casual Traveler Guide #1: First-Time / Nervous Flyer Anxiety-Reducer
+export const FIRST_TIME_FLYER_GUIDE = [
+  {
+    id: 'ftf_1',
+    timing: '30 Days Before',
+    title: 'Check Passport & Digital Entry Permit',
+    tip: 'Make sure your passport has at least 6 months left after your return date, and apply for the UK ETA on the official UK ETA phone app (takes ~10 mins).',
+  },
+  {
+    id: 'ftf_2',
+    timing: '7 Days Before',
+    title: 'Avoid $100+ Phone Roaming Surprise Bills',
+    tip: 'Call your carrier to check international day-pass rates ($10–$12/day) OR install a $12 travel eSIM app (Airalo/Holafly) before leaving home so maps work the moment you land.',
+  },
+  {
+    id: 'ftf_3',
+    timing: '24 Hours Before',
+    title: 'Pack Liquids & Meds Stress-Free',
+    tip: 'Keep prescription meds, passport, and phone charger in the small backpack that goes under your seat. Keep carry-on shampoos/creams in travel-size 3.4oz (100ml) bottles.',
+  },
+  {
+    id: 'ftf_4',
+    timing: 'Airport Day',
+    title: 'Arrive 3 Hours Early for International Flights',
+    tip: 'Check in on your airline app 24 hours ahead. At the airport, follow overhead signs to "Baggage Drop" then "Security." You never need to guess—staff happily point the way.',
+  },
+  {
+    id: 'ftf_5',
+    timing: 'When You Land',
+    title: 'Tap-to-Pay Everything (No Cash Hunting Needed)',
+    tip: 'At Edinburgh Airport, follow signs for "Arrivals" and "Border Control." Outside the terminal, you can simply tap Apple Pay, Google Pay, or any contactless credit card on trams, taxis, and cafés!',
+  },
+];
+
+// Casual Traveler Guide #2: Hidden Costs Watchlist (for Budget Tab)
+export const HIDDEN_COSTS_WATCHLIST = [
+  {
+    title: 'Foreign Credit Card Fees (3%)',
+    tip: 'Use a card with "No Foreign Transaction Fees" and always choose to pay in local GBP (£) on card machines—never USD.',
+  },
+  {
+    title: 'Airport Parking & Transfers',
+    tip: 'Long-term parking at your home airport can add $120–$200. Compare Uber/dropoff vs. pre-booked off-site parking.',
+  },
+  {
+    title: 'Phone Roaming & Travel Insurance',
+    tip: 'Budget ~$15–$40 for an eSIM data plan and verify if your credit card already covers rental car insurance and flight delays.',
+  },
+  {
+    title: 'Automatic Restaurant Service Charges',
+    tip: 'Many UK restaurants already add a 12.5% discretionary Service Charge to the bill—check before tipping twice!',
+  },
+];
+
+// 3 Instant Starter Trip Templates for Casual Travelers (Eliminates Blank-Page Syndrome!)
+export const STARTER_TRIP_TEMPLATES = [
+  {
+    id: 'classic_highlights',
+    title: 'Classic 5-Day Scotland Highlights',
+    badge: 'Most Popular',
+    days: 5,
+    pace: 'Balanced',
+    desc: 'Edinburgh Castle & Old Town → Inverness & Loch Ness → Isle of Skye icons with comfortable pacing.',
+  },
+  {
+    id: 'relaxed_slow',
+    title: 'Relaxed 4-Day Slow-Pace Escape',
+    badge: 'Stress-Free',
+    days: 4,
+    pace: 'Relaxed',
+    desc: 'Late mornings, cozy cafés, scenic gardens, galleries & iconic dining in Edinburgh + Inverness—zero rushed hikes.',
+  },
+  {
+    id: 'family_friendly',
+    title: 'Family & Step-Free 5-Day Loop',
+    badge: 'All-Ages',
+    days: 5,
+    pace: 'Gentle',
+    desc: 'Paved step-free museums, Loch Ness boat cruise, Dunvegan Gardens, and relaxed stops great for kids or grandparents.',
+  },
+];
+
 export const createBlankScotlandState = (user = null, userProfile = null) => {
   const startDate = '2027-06-12';
   const ownerName = userProfile?.name || user?.displayName || 'Lead Traveler';
@@ -58,6 +146,8 @@ export const createBlankScotlandState = (user = null, userProfile = null) => {
     regionProfile: { ...SCOTLAND_REGION_PROFILE },
     currency: 'USD',
     budgetCapUSD: 4500,
+    hostHideCosts: false,
+    celebrationNote: '',
     isCleanSlate: true,
     customHotels: [],
     arrivalHub: {
@@ -67,12 +157,26 @@ export const createBlankScotlandState = (user = null, userProfile = null) => {
       transferMins: 30,
       hotelCheckInTime: '15:00',
       carrierRef: 'Inbound Flight to EDI',
+      isPrivateAviation: false,
+      fboName: '',
+      tailNumber: '',
+      chauffeurName: '',
+      chauffeurPhone: '',
+      chauffeurVehicle: '',
+      signName: '',
+      vipGreeter: '',
     },
     departureHub: {
       hubId: 'edi',
       departureTime: '17:00',
       checkInBufferMins: 150,
       carrierRef: 'Outbound Flight from EDI',
+      isPrivateAviation: false,
+      fboName: '',
+      tailNumber: '',
+      chauffeurName: '',
+      chauffeurPhone: '',
+      chauffeurVehicle: '',
     },
     cities: [
       {
@@ -119,10 +223,10 @@ export const createBlankScotlandState = (user = null, userProfile = null) => {
         styleSummary:
           userProfile?.styleSummary ||
           'Customizing this Scotland itinerary from a clean slate.',
-        passportExpiry: userProfile?.passportExpiry || '',
-        ktn: userProfile?.ktn || '',
+        passportExpiry: '',
+        ktn: '',
         seatPref: userProfile?.seatPref || 'Window',
-        etaStatus: userProfile?.etaStatus || 'Not Applied',
+        etaStatus: 'Not Applied',
       },
     ],
     careAddOns: createDefaultCareAddOns(),
@@ -133,6 +237,7 @@ export const createBlankScotlandState = (user = null, userProfile = null) => {
       emergencyContact: '',
       medicalNotes: '',
     },
+    vipProtection: createDefaultVipProtection(),
     stopStatuses: {},
     memories: {},
     delayLogs: [],
@@ -169,7 +274,7 @@ export const createBlankScotlandState = (user = null, userProfile = null) => {
             startTime: '15:00',
             durationMins: 60,
             costUSD: 0,
-            note: 'Check in, drop bags & refresh. Tap "Add & Discover" above to build your Day 1 stops!',
+            note: 'Check in, drop bags & refresh. Tap "Add & Discover" or try a 1-Click Starter Template!',
           },
         ],
       },
@@ -218,8 +323,315 @@ export const createBlankScotlandState = (user = null, userProfile = null) => {
 };
 
 /**
- * Rich Sample Scotland Highlands & Skye Demo — loadable in 1 click anytime.
+ * Generates any of the 3 Instant Starter Trip Templates personalized with the
+ * user's Portable Traveler Profile (zero demo clutter!).
  */
+export const createStarterTemplateState = (templateId, user = null, userProfile = null) => {
+  const base = createBlankScotlandState(user, userProfile);
+  const startDate = base.startDate;
+
+  if (templateId === 'relaxed_slow') {
+    return {
+      ...base,
+      tripTitle: 'Relaxed 4-Day Scotland Escape',
+      isCleanSlate: false,
+      cities: [
+        {
+          id: 'c_ed1',
+          name: 'Edinburgh',
+          nights: 2,
+          hotelId: 'h_balmoral',
+          payMode: 'cash',
+          coords: { lat: 55.951, lng: -3.194 },
+        },
+        {
+          id: 'c_inv',
+          name: 'Inverness',
+          nights: 1,
+          hotelId: 'h_nesswalk',
+          payMode: 'cash',
+          coords: { lat: 57.4778, lng: -4.2247 },
+        },
+        {
+          id: 'c_ed_dep',
+          name: 'Edinburgh (Departure Finale)',
+          city: 'Edinburgh',
+          nights: 0,
+          hotelId: 'h_balmoral',
+          payMode: 'cash',
+          coords: { lat: 55.951, lng: -3.194 },
+        },
+      ],
+      days: [
+        {
+          id: 'd1',
+          dayNum: 1,
+          date: startDate,
+          cityId: 'c_ed1',
+          city: 'Edinburgh',
+          weather: { condition: 'partly', tempF: 61, rainChance: 20 },
+          stops: [
+            base.days[0].stops[0],
+            { id: 's_r1', venueId: 'ed_cairngorm', startTime: '11:00', durationMins: 60 },
+            { id: 's_r2', venueId: 'ed_dean_village', startTime: '12:30', durationMins: 90 },
+            base.days[0].stops[1],
+            { id: 's_r3', venueId: 'ed_witchery', startTime: '18:30', durationMins: 105 },
+          ],
+        },
+        {
+          id: 'd2',
+          dayNum: 2,
+          date: addDaysISO(startDate, 1),
+          cityId: 'c_ed1',
+          city: 'Edinburgh',
+          weather: { condition: 'sunny', tempF: 63, rainChance: 15 },
+          stops: [
+            { id: 's_r4', venueId: 'ed_gallery', startTime: '10:30', durationMins: 90 },
+            { id: 's_r5', venueId: 'ed_dishoom', startTime: '12:45', durationMins: 75 },
+            { id: 's_r6', venueId: 'ed_botanic', startTime: '14:45', durationMins: 90 },
+            { id: 's_r7', venueId: 'ed_scran', startTime: '18:30', durationMins: 90 },
+          ],
+        },
+        {
+          id: 'd3',
+          dayNum: 3,
+          date: addDaysISO(startDate, 2),
+          cityId: 'c_inv',
+          city: 'Inverness',
+          weather: { condition: 'sunny', tempF: 64, rainChance: 15 },
+          stops: [
+            { id: 's_r8', venueId: 'inv_leakeys', startTime: '14:00', durationMins: 75 },
+            { id: 's_r9', venueId: 'inv_mustard', startTime: '18:30', durationMins: 90 },
+          ],
+        },
+        {
+          id: 'd4',
+          dayNum: 4,
+          date: addDaysISO(startDate, 3),
+          cityId: 'c_ed_dep',
+          city: 'Edinburgh',
+          weather: { condition: 'partly', tempF: 60, rainChance: 25 },
+          stops: [base.days[2].stops[0]],
+        },
+      ],
+    };
+  }
+
+  if (templateId === 'family_friendly') {
+    return {
+      ...base,
+      tripTitle: 'Family & All-Ages 5-Day Scotland Loop',
+      isCleanSlate: false,
+      cities: [
+        {
+          id: 'c_ed1',
+          name: 'Edinburgh',
+          nights: 2,
+          hotelId: 'h_kimpton',
+          payMode: 'cash',
+          coords: { lat: 55.951, lng: -3.194 },
+        },
+        {
+          id: 'c_inv',
+          name: 'Inverness',
+          nights: 1,
+          hotelId: 'h_kingsmills',
+          payMode: 'cash',
+          coords: { lat: 57.4778, lng: -4.2247 },
+        },
+        {
+          id: 'c_skye',
+          name: 'Isle of Skye',
+          nights: 1,
+          hotelId: 'h_cuillin',
+          payMode: 'cash',
+          coords: { lat: 57.4125, lng: -6.196 },
+        },
+        {
+          id: 'c_ed_dep',
+          name: 'Edinburgh (Departure Finale)',
+          city: 'Edinburgh',
+          nights: 0,
+          hotelId: 'h_kimpton',
+          payMode: 'cash',
+          coords: { lat: 55.951, lng: -3.194 },
+        },
+      ],
+      days: [
+        {
+          id: 'd1',
+          dayNum: 1,
+          date: startDate,
+          cityId: 'c_ed1',
+          city: 'Edinburgh',
+          weather: { condition: 'partly', tempF: 61, rainChance: 25 },
+          stops: [
+            base.days[0].stops[0],
+            { id: 's_f1', venueId: 'ed_dishoom', startTime: '12:30', durationMins: 75 },
+            { ...base.days[0].stops[1], title: 'Hotel Check-In (Kimpton Charlotte Square)' },
+            { id: 's_f2', venueId: 'ed_scran', startTime: '18:00', durationMins: 90 },
+          ],
+        },
+        {
+          id: 'd2',
+          dayNum: 2,
+          date: addDaysISO(startDate, 1),
+          cityId: 'c_ed1',
+          city: 'Edinburgh',
+          weather: { condition: 'partly', tempF: 60, rainChance: 30 },
+          stops: [
+            { id: 's_f3', venueId: 'ed_museum', startTime: '10:00', durationMins: 120 },
+            { id: 's_f4', venueId: 'ed_botanic', startTime: '14:00', durationMins: 90 },
+          ],
+        },
+        {
+          id: 'd3',
+          dayNum: 3,
+          date: addDaysISO(startDate, 2),
+          cityId: 'c_inv',
+          city: 'Inverness',
+          weather: { condition: 'sunny', tempF: 63, rainChance: 20 },
+          stops: [
+            { id: 's_f5', venueId: 'inv_lochness', startTime: '13:30', durationMins: 135 },
+            { id: 's_f6', venueId: 'inv_mustard', startTime: '18:00', durationMins: 90 },
+          ],
+        },
+        {
+          id: 'd4',
+          dayNum: 4,
+          date: addDaysISO(startDate, 3),
+          cityId: 'c_skye',
+          city: 'Isle of Skye',
+          weather: { condition: 'partly', tempF: 58, rainChance: 35 },
+          stops: [
+            { id: 's_f7', venueId: 'skye_birch', startTime: '11:30', durationMins: 75 },
+            { id: 's_f8', venueId: 'skye_museum_isles', startTime: '14:00', durationMins: 90 },
+            { id: 's_f9', venueId: 'skye_seumas', startTime: '18:00', durationMins: 90 },
+          ],
+        },
+        {
+          id: 'd5',
+          dayNum: 5,
+          date: addDaysISO(startDate, 4),
+          cityId: 'c_ed_dep',
+          city: 'Edinburgh',
+          weather: { condition: 'partly', tempF: 60, rainChance: 25 },
+          stops: [base.days[2].stops[0]],
+        },
+      ],
+    };
+  }
+
+  // Default: 'classic_highlights' (5 Days: Edinburgh -> Inverness -> Skye)
+  return {
+    ...base,
+    tripTitle: 'Classic 5-Day Scotland Highlights',
+    isCleanSlate: false,
+    cities: [
+      {
+        id: 'c_ed1',
+        name: 'Edinburgh',
+        nights: 2,
+        hotelId: 'h_balmoral',
+        payMode: 'cash',
+        coords: { lat: 55.951, lng: -3.194 },
+      },
+      {
+        id: 'c_inv',
+        name: 'Inverness',
+        nights: 1,
+        hotelId: 'h_nesswalk',
+        payMode: 'cash',
+        coords: { lat: 57.4778, lng: -4.2247 },
+      },
+      {
+        id: 'c_skye',
+        name: 'Isle of Skye',
+        nights: 1,
+        hotelId: 'h_kinloch',
+        payMode: 'cash',
+        coords: { lat: 57.4125, lng: -6.196 },
+      },
+      {
+        id: 'c_ed_dep',
+        name: 'Edinburgh (Departure Finale)',
+        city: 'Edinburgh',
+        nights: 0,
+        hotelId: 'h_balmoral',
+        payMode: 'cash',
+        coords: { lat: 55.951, lng: -3.194 },
+      },
+    ],
+    days: [
+      {
+        id: 'd1',
+        dayNum: 1,
+        date: startDate,
+        cityId: 'c_ed1',
+        city: 'Edinburgh',
+        weather: { condition: 'partly', tempF: 61, rainChance: 25 },
+        stops: [
+          base.days[0].stops[0],
+          { id: 's_c1', venueId: 'ed_cairngorm', startTime: '10:45', durationMins: 45 },
+          { id: 's_c2', venueId: 'ed_royal_mile', startTime: '11:45', durationMins: 90 },
+          base.days[0].stops[1],
+          { id: 's_c3', venueId: 'ed_witchery', startTime: '18:30', durationMins: 105 },
+        ],
+      },
+      {
+        id: 'd2',
+        dayNum: 2,
+        date: addDaysISO(startDate, 1),
+        cityId: 'c_ed1',
+        city: 'Edinburgh',
+        weather: { condition: 'partly', tempF: 60, rainChance: 35 },
+        stops: [
+          { id: 's_c4', venueId: 'ed_castle', startTime: '09:30', durationMins: 120 },
+          { id: 's_c5', venueId: 'ed_scotch', startTime: '12:00', durationMins: 75 },
+          { id: 's_c6', venueId: 'ed_museum', startTime: '14:15', durationMins: 105 },
+          { id: 's_c7', venueId: 'ed_scran', startTime: '18:30', durationMins: 90 },
+        ],
+      },
+      {
+        id: 'd3',
+        dayNum: 3,
+        date: addDaysISO(startDate, 2),
+        cityId: 'c_inv',
+        city: 'Inverness',
+        weather: { condition: 'sunny', tempF: 64, rainChance: 15 },
+        stops: [
+          { id: 's_c8', venueId: 'inv_culloden', startTime: '13:00', durationMins: 105 },
+          { id: 's_c9', venueId: 'inv_leakeys', startTime: '15:30', durationMins: 60 },
+          { id: 's_c10', venueId: 'inv_mustard', startTime: '18:30', durationMins: 90 },
+        ],
+      },
+      {
+        id: 'd4',
+        dayNum: 4,
+        date: addDaysISO(startDate, 3),
+        cityId: 'c_skye',
+        city: 'Isle of Skye',
+        weather: { condition: 'partly', tempF: 58, rainChance: 40 },
+        stops: [
+          { id: 's_c11', venueId: 'skye_storr', startTime: '10:30', durationMins: 135 },
+          { id: 's_c12', venueId: 'skye_birch', startTime: '13:30', durationMins: 75 },
+          { id: 's_c13', venueId: 'skye_dunvegan', startTime: '15:15', durationMins: 105 },
+          { id: 's_c14', venueId: 'skye_chimneys', startTime: '18:30', durationMins: 120 },
+        ],
+      },
+      {
+        id: 'd5',
+        dayNum: 5,
+        date: addDaysISO(startDate, 4),
+        cityId: 'c_ed_dep',
+        city: 'Edinburgh',
+        weather: { condition: 'partly', tempF: 60, rainChance: 25 },
+        stops: [base.days[2].stops[0]],
+      },
+    ],
+  };
+};
+
 export const createDemoScotlandState = () => ({
   tripTitle: 'Scotland Highlands & Skye (Demo)',
   startDate: '2027-06-12',
@@ -228,6 +640,8 @@ export const createDemoScotlandState = () => ({
   regionProfile: { ...SCOTLAND_REGION_PROFILE },
   currency: 'USD',
   budgetCapUSD: 5500,
+  hostHideCosts: false,
+  celebrationNote: 'Summer Highlands Escape',
   isCleanSlate: false,
   customHotels: [],
   arrivalHub: {
@@ -237,12 +651,26 @@ export const createDemoScotlandState = () => ({
     transferMins: 30,
     hotelCheckInTime: '15:00',
     carrierRef: 'UA 36 · EWR → EDI',
+    isPrivateAviation: false,
+    fboName: '',
+    tailNumber: '',
+    chauffeurName: 'Callum MacLeod (Highland Executive)',
+    chauffeurPhone: '+44 131 555 0192',
+    chauffeurVehicle: 'Mercedes V-Class Obsidian Black',
+    signName: 'The Roamly Party',
+    vipGreeter: 'EDI Fast-Track Arrivals Escort',
   },
   departureHub: {
     hubId: 'edi',
     departureTime: '17:30',
     checkInBufferMins: 150,
     carrierRef: 'UA 37 · EDI → EWR',
+    isPrivateAviation: false,
+    fboName: '',
+    tailNumber: '',
+    chauffeurName: '',
+    chauffeurPhone: '',
+    chauffeurVehicle: '',
   },
   cities: [
     {
@@ -327,6 +755,15 @@ export const createDemoScotlandState = () => ({
     emergencyContact: 'Morgan (Home Contact) · +1-555-234-8910',
     medicalNotes: 'Jordan: Pescatarian · Keep zero-FX card & passport copies offline.',
   },
+  vipProtection: {
+    medevacProvider: 'MedjetHorizon',
+    medevacMemberId: 'MJ-448219',
+    medevacHotline: '+1-205-595-6626 (24/7 Global Ops)',
+    cardConciergeName: 'Amex Platinum / Centurion Concierge',
+    cardConciergePhone: '+1-800-525-3355',
+    advisorName: 'Highland Bespoke Desk',
+    advisorContact: 'concierge@roamly.app',
+  },
   stopStatuses: {
     s_d1_4: 'needs_res',
     s_d2_1: 'booked',
@@ -362,7 +799,7 @@ export const createDemoScotlandState = () => ({
           startTime: '08:15',
           durationMins: 75,
           costUSD: 0,
-          note: 'Border control & baggage (45m) + Tram/Uber transfer to Old Town (30m).',
+          note: 'Border control & baggage (45m) + Chauffeur / Tram transfer to Old Town (30m).',
         },
         {
           id: 's_lug',
