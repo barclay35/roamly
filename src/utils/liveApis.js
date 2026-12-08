@@ -1,13 +1,12 @@
 // ============================================================================
-// Roamly v35.2 — Free Live APIs (Frankfurter FX + Open-Meteo Weather),
-// 1-Click Shareable URL Encoder, Spoken Scottish Pronunciation Guide,
-// Passport 6-Month Guard, Extra Scottish Cities & Trip Health Diagnostics
+// Roamly v35.5 — Free Live APIs (Frankfurter FX + Open-Meteo Weather),
+// Clean Shareable URL Encoder (Vote-Free), Spoken Scottish Pronunciation,
+// Passport 6-Month Guard, Scotland Addable Cities & Trip Health Diagnostics
 // File: src/utils/liveApis.js
 // ============================================================================
 
 import {
   FX_RATES,
-  formatTime12,
   formatDateShort,
   sortByStartMins,
 } from './formatters';
@@ -20,9 +19,30 @@ import {
 import { computeTripBudget } from '../engines/loyaltyBudget';
 
 // ----------------------------------------------------------------------------
-// 1. EXTRA SCOTTISH CITIES FOR DYNAMIC "+ ADD DESTINATION CITY" BUILDER
+// 1. CURATED SCOTLAND CITIES FOR "+ ADD DESTINATION CITY" BUILDER
+// (Includes Inverness & Isle of Skye so Clean-Slate Edinburgh trips expand fast!)
 // ----------------------------------------------------------------------------
 export const SCOTLAND_ADDABLE_CITIES = [
+  {
+    name: 'Inverness',
+    coords: { lat: 57.4778, lng: -4.2247 },
+    defaultHotelId: 'h_nesswalk',
+    starterStop: {
+      venueId: 'inv_culloden',
+      startTime: '13:00',
+      durationMins: 105,
+    },
+  },
+  {
+    name: 'Isle of Skye',
+    coords: { lat: 57.4125, lng: -6.196 },
+    defaultHotelId: 'h_kinloch',
+    starterStop: {
+      venueId: 'skye_storr',
+      startTime: '10:30',
+      durationMins: 135,
+    },
+  },
   {
     name: 'Glasgow',
     coords: { lat: 55.8642, lng: -4.2518 },
@@ -97,7 +117,7 @@ export const SCOTLAND_ADDABLE_CITIES = [
   },
 ];
 
-// Register extra city coordinates immediately so maps & transit connectors work
+// Register city coordinates immediately so maps, transit & AI Route Optimizer work
 SCOTLAND_ADDABLE_CITIES.forEach((c) => {
   if (!LOCATION_COORDS[c.name]) {
     LOCATION_COORDS[c.name] = c.coords;
@@ -206,7 +226,7 @@ export const fetchLiveCityWeather = async (cityNames = []) => {
 };
 
 // ----------------------------------------------------------------------------
-// 4. 1-CLICK SHAREABLE TRIP URL (UTF-8 Safe Base64 Hash — Zero Backend)
+// 4. 1-CLICK SHAREABLE TRIP URL (Lean, Vote-Free UTF-8 Safe Base64 Hash)
 // ----------------------------------------------------------------------------
 const utf8ToBase64Url = (str) => {
   const bytes = new TextEncoder().encode(str);
@@ -215,10 +235,7 @@ const utf8ToBase64Url = (str) => {
   for (let i = 0; i < bytes.length; i += chunkSize) {
     binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
   }
-  return btoa(binary)
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_')
-    .replace(/=+$/, '');
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 };
 
 const base64UrlToUtf8 = (b64) => {
@@ -233,10 +250,10 @@ const base64UrlToUtf8 = (b64) => {
 };
 
 export const buildShareableTripUrl = (state) => {
-  // Trim static disconnected partner rows to keep the URL sleek & compact
   const compactSnapshot = {
     tripTitle: state.tripTitle,
     startDate: state.startDate,
+    countryContext: state.countryContext || 'Scotland',
     currency: state.currency,
     budgetCapUSD: state.budgetCapUSD,
     arrivalHub: state.arrivalHub,
@@ -245,7 +262,6 @@ export const buildShareableTripUrl = (state) => {
     travelers: state.travelers,
     careAddOns: state.careAddOns,
     days: state.days,
-    votes: state.votes,
     wallet: state.wallet,
     expenses: state.expenses,
     stopStatuses: state.stopStatuses,
@@ -259,8 +275,9 @@ export const buildShareableTripUrl = (state) => {
 export const readSharedTripFromHash = () => {
   try {
     const hash = window.location.hash || '';
-    if (!hash.startsWith('#roamly=')) return null;
-    const payload = hash.slice('#roamly='.length);
+    let payload = '';
+    if (hash.startsWith('#roamly=')) payload = hash.slice('#roamly='.length);
+    else if (hash.startsWith('#roampilot=')) payload = hash.slice('#roampilot='.length);
     if (!payload) return null;
     const parsed = JSON.parse(base64UrlToUtf8(payload));
     if (parsed && Array.isArray(parsed.days) && Array.isArray(parsed.cities)) {
@@ -385,16 +402,12 @@ export const checkPassportValidity = (expiryIso, tripStartIso) => {
   if (Number.isNaN(exp.getTime()) || Number.isNaN(start.getTime())) {
     return { status: 'missing', daysRemaining: null, message: 'Invalid date' };
   }
-  const diffDays = Math.round(
-    (exp.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)
-  );
+  const diffDays = Math.round((exp.getTime() - start.getTime()) / (1000 * 60 * 60 * 24));
   if (diffDays <= 0) {
     return {
       status: 'expired',
       daysRemaining: diffDays,
-      message: `EXPIRED before trip (${formatDateShort(
-        expiryIso
-      )}) — renew immediately!`,
+      message: `EXPIRED before trip (${formatDateShort(expiryIso)}) — renew immediately!`,
     };
   }
   if (diffDays < 180) {
@@ -414,7 +427,6 @@ export const checkPassportValidity = (expiryIso, tripStartIso) => {
 export const computeTripHealthAlerts = (state) => {
   const alerts = [];
 
-  // 1. Traveler Passport 6-Month Validity & UK ETA Checks
   (state.travelers || []).forEach((t) => {
     const passCheck = checkPassportValidity(t.passportExpiry, state.startDate);
     if (passCheck.status === 'expired' || passCheck.status === 'warn') {
@@ -433,24 +445,17 @@ export const computeTripHealthAlerts = (state) => {
         severity: 'medium',
         category: 'UK ETA Visa',
         title: `${t.name}: UK ETA is "${t.etaStatus}"`,
-        detail:
-          'Apply via the official UK ETA app at least 3–4 weeks before departure.',
+        detail: 'Apply via the official UK ETA app at least 3–4 weeks before departure.',
         target: { tab: 'group' },
       });
     }
   });
 
-  // 2. Itinerary Opening-Hours Conflicts & Impossible Transit Gaps
   (state.days || []).forEach((day) => {
     const sorted = sortByStartMins((day.stops || []).filter((s) => !s.skipped));
     sorted.forEach((stop, idx) => {
       const venue = stop.venueId ? VENUES_BY_ID[stop.venueId] : null;
-      const guardrails = evaluateGuardrails(
-        stop,
-        venue,
-        day.date,
-        state.startDate
-      );
+      const guardrails = evaluateGuardrails(stop, venue, day.date, state.startDate);
       guardrails
         .filter((g) => g.type === 'hours')
         .forEach((g, gIdx) => {
@@ -461,12 +466,7 @@ export const computeTripHealthAlerts = (state) => {
             title: `${venue?.name || stop.title}: ${g.text}`,
             detail: `Scheduled on Day ${day.dayNum} (${day.city}).`,
             fixAction: g.fixTime
-              ? {
-                  type: 'fix_time',
-                  dayId: day.id,
-                  stopId: stop.id,
-                  time: g.fixTime,
-                }
+              ? { type: 'fix_time', dayId: day.id, stopId: stop.id, time: g.fixTime }
               : null,
             target: { tab: 'itinerary', dayId: day.id, stopId: stop.id },
           });
@@ -497,7 +497,6 @@ export const computeTripHealthAlerts = (state) => {
     });
   });
 
-  // 3. Unchecked Urgent Pre-Trip Countdowns (T-30 / T-60)
   const { countdownItems } = buildSmartPackingAndCountdown(state);
   const urgentUnchecked = countdownItems.filter(
     (cd) => cd.urgent && !state.countdownChecked?.[cd.id]
@@ -508,14 +507,11 @@ export const computeTripHealthAlerts = (state) => {
       severity: 'medium',
       category: `T-${cd.leadDays}d Deadline`,
       title: cd.title,
-      detail: `Target booking date: ${formatDateShort(cd.dueDate)} (${
-        cd.category
-      }).`,
+      detail: `Target booking date: ${formatDateShort(cd.dueDate)} (${cd.category}).`,
       target: { tab: 'hub', hubSubTab: 'packing' },
     });
   });
 
-  // 4. Budget Cap Check
   const cap = Number(state.budgetCapUSD) || 0;
   if (cap > 0) {
     const budget = computeTripBudget(state);
@@ -524,7 +520,7 @@ export const computeTripHealthAlerts = (state) => {
         id: 'hl_budget_cap',
         severity: 'medium',
         category: 'Budget Cap',
-        title: `Estimated trip exceeds your target budget cap`,
+        title: 'Estimated trip exceeds your target budget cap',
         detail: `Estimated $${budget.totalEstimatedCashUSD.toLocaleString()} vs. target cap $${cap.toLocaleString()} — try burning points on a hotel!`,
         target: { tab: 'budget' },
       });

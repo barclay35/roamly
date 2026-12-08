@@ -1,6 +1,7 @@
 // ============================================================================
-// Roamly v35.3 — Google Sign-In & Real-Time Collaborative Cloud Trip Engine
-// Powered by Firebase Auth (Google) + Cloud Firestore (with clean local fallback)
+// Roamly v35.5 — Complete Auth (Google + Email/Password + Password Reset)
+// & Real-Time Collaborative Cloud Trip Management (Create, Join, Rename,
+// Duplicate, Delete & Live Activity Sync)
 // File: src/utils/cloudSync.js
 // ============================================================================
 
@@ -9,6 +10,10 @@ import {
   getAuth,
   GoogleAuthProvider,
   signInWithPopup,
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
+  updateProfile,
+  sendPasswordResetEmail,
   signOut,
   onAuthStateChanged,
 } from 'firebase/auth';
@@ -17,25 +22,25 @@ import {
   doc,
   getDoc,
   setDoc,
+  deleteDoc,
   onSnapshot,
   arrayUnion,
 } from 'firebase/firestore';
 
 // ----------------------------------------------------------------------------
-// PASTE YOUR FREE FIREBASE WEB CONFIG HERE (from Firebase Console -> Settings)
-// Leave placeholders as-is if you want to run in local-only mode first.
+// PASTE YOUR 6-LINE FIREBASE WEB CONFIG HERE (Keep your existing keys!)
 // ----------------------------------------------------------------------------
 export const FIREBASE_CONFIG = {
-    apiKey: "AIzaSyDiYQlDlUeIypNDarol8du0fS5C7Bq18Uk",
-    authDomain: "roamly-ecf8d.firebaseapp.com",
-    projectId: "roamly-ecf8d",
-    storageBucket: "roamly-ecf8d.firebasestorage.app",
-    messagingSenderId: "662638274714",
-    appId: "1:662638274714:web:993f492f1ededd74949723",
-    measurementId: "G-VDRKE3YWWS"
+  apiKey: "AIzaSyDiYQlDlUeIypNDarol8du0fS5C7Bq18Uk",
+  authDomain: "roamly-ecf8d.firebaseapp.com",
+  projectId: "roamly-ecf8d",
+  storageBucket: "roamly-ecf8d.firebasestorage.app",
+  messagingSenderId: "662638274714",
+  appId: "1:662638274714:web:993f492f1ededd74949723",
+  measurementId: "G-VDRKE3YWWS"
 };
 
-// Unique per-tab ID so real-time cloud echoes never overwrite what you're typing
+// Unique per-tab ID so real-time cloud echoes never overwrite local typing
 export const LOCAL_SESSION_ID = `sess_${Math.random().toString(36).slice(2, 10)}_${Date.now()}`;
 
 export const isCloudConfigured = () =>
@@ -63,6 +68,41 @@ const getServices = () => {
  * Strips `undefined` keys deeply because Cloud Firestore rejects undefined values.
  */
 const sanitizeForFirestore = (obj) => JSON.parse(JSON.stringify(obj));
+
+const formatFirebaseUser = (u) => {
+  if (!u) return null;
+  const fallbackName = u.email ? u.email.split('@')[0] : 'Roamly Traveler';
+  return {
+    uid: u.uid,
+    displayName: u.displayName || fallbackName,
+    email: u.email || '',
+    photoURL: u.photoURL || '',
+    provider: u.providerData?.[0]?.providerId || 'password',
+  };
+};
+
+const friendlyAuthError = (err) => {
+  const code = err?.code || '';
+  if (code === 'auth/invalid-credential' || code === 'auth/wrong-password') {
+    return 'Incorrect email or password. Double-check your login or use Forgot Password.';
+  }
+  if (code === 'auth/user-not-found') {
+    return 'No Roamly account found for that email — switch to Create Account to sign up.';
+  }
+  if (code === 'auth/email-already-in-use') {
+    return 'That email already has a Roamly account — switch to Sign In instead.';
+  }
+  if (code === 'auth/weak-password') {
+    return 'Please choose a password with at least 6 characters.';
+  }
+  if (code === 'auth/invalid-email') {
+    return 'Please enter a valid email address.';
+  }
+  if (code === 'auth/popup-closed-by-user') {
+    return 'Google sign-in popup was closed before finishing.';
+  }
+  return err?.message || 'Authentication could not be completed.';
+};
 
 /**
  * Generates a short, memorable 4-character invite code (e.g., "ROAM-7K2P").
@@ -98,7 +138,7 @@ export const readCloudTripCodeFromUrl = () => {
 };
 
 // ----------------------------------------------------------------------------
-// AUTHENTICATION (GOOGLE SIGN-IN)
+// AUTHENTICATION (GOOGLE + EMAIL/PASSWORD + PASSWORD RESET)
 // ----------------------------------------------------------------------------
 export const subscribeToAuth = (callback) => {
   const { auth } = getServices();
@@ -107,16 +147,7 @@ export const subscribeToAuth = (callback) => {
     return () => {};
   }
   return onAuthStateChanged(auth, (firebaseUser) => {
-    if (!firebaseUser) {
-      callback(null);
-      return;
-    }
-    callback({
-      uid: firebaseUser.uid,
-      displayName: firebaseUser.displayName || 'Roamly Traveler',
-      email: firebaseUser.email || '',
-      photoURL: firebaseUser.photoURL || '',
-    });
+    callback(formatFirebaseUser(firebaseUser));
   });
 };
 
@@ -127,16 +158,64 @@ export const signInWithGoogleAccount = async () => {
       'Firebase config not added yet — paste your free keys into src/utils/cloudSync.js.'
     );
   }
-  const provider = new GoogleAuthProvider();
-  provider.setCustomParameters({ prompt: 'select_account' });
-  const result = await signInWithPopup(auth, provider);
-  const u = result.user;
-  return {
-    uid: u.uid,
-    displayName: u.displayName || 'Roamly Traveler',
-    email: u.email || '',
-    photoURL: u.photoURL || '',
-  };
+  try {
+    const provider = new GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: 'select_account' });
+    const result = await signInWithPopup(auth, provider);
+    return formatFirebaseUser(result.user);
+  } catch (err) {
+    throw new Error(friendlyAuthError(err));
+  }
+};
+
+export const signInWithEmailAccount = async (email, password) => {
+  const { auth } = getServices();
+  if (!auth) {
+    throw new Error(
+      'Firebase config not added yet — paste your free keys into src/utils/cloudSync.js.'
+    );
+  }
+  try {
+    const result = await signInWithEmailAndPassword(auth, email.trim(), password);
+    return formatFirebaseUser(result.user);
+  } catch (err) {
+    throw new Error(friendlyAuthError(err));
+  }
+};
+
+export const signUpWithEmailAccount = async (displayName, email, password) => {
+  const { auth } = getServices();
+  if (!auth) {
+    throw new Error(
+      'Firebase config not added yet — paste your free keys into src/utils/cloudSync.js.'
+    );
+  }
+  try {
+    const result = await createUserWithEmailAndPassword(auth, email.trim(), password);
+    const cleanName = String(displayName || '').trim() || email.split('@')[0];
+    await updateProfile(result.user, { displayName: cleanName });
+    return {
+      ...formatFirebaseUser(result.user),
+      displayName: cleanName,
+    };
+  } catch (err) {
+    throw new Error(friendlyAuthError(err));
+  }
+};
+
+export const sendEmailPasswordReset = async (email) => {
+  const { auth } = getServices();
+  if (!auth) {
+    throw new Error('Firebase config not added yet.');
+  }
+  if (!email || !email.trim()) {
+    throw new Error('Enter your email address first to receive a password reset link.');
+  }
+  try {
+    await sendPasswordResetEmail(auth, email.trim());
+  } catch (err) {
+    throw new Error(friendlyAuthError(err));
+  }
 };
 
 export const signOutGoogleAccount = async () => {
@@ -145,18 +224,21 @@ export const signOutGoogleAccount = async () => {
   await signOut(auth);
 };
 
+export const signOutAccount = signOutGoogleAccount;
+
 // ----------------------------------------------------------------------------
-// USER PROFILE: LIST OF JOINED / OWNED CLOUD TRIPS
+// USER PROFILE: SAVED CLOUD TRIPS ROSTER
 // ----------------------------------------------------------------------------
 const recordTripOnUserProfile = async (db, user, tripId, tripTitle, role = 'Editor') => {
   const userRef = doc(db, 'users', user.uid);
   const snap = await getDoc(userRef);
   const existing = snap.exists() && Array.isArray(snap.data().trips) ? snap.data().trips : [];
+  const prevEntry = existing.find((t) => t.tripId === tripId);
   const filtered = existing.filter((t) => t.tripId !== tripId);
   const nextEntry = {
     tripId,
-    title: tripTitle || 'Roamly Trip',
-    role,
+    title: tripTitle || prevEntry?.title || 'Roamly Trip',
+    role: prevEntry?.role || role,
     updatedAt: new Date().toISOString(),
   };
   await setDoc(
@@ -165,11 +247,35 @@ const recordTripOnUserProfile = async (db, user, tripId, tripTitle, role = 'Edit
       uid: user.uid,
       displayName: user.displayName,
       email: user.email,
-      photoURL: user.photoURL,
-      trips: [nextEntry, ...filtered].slice(0, 20),
+      photoURL: user.photoURL || '',
+      trips: [nextEntry, ...filtered].slice(0, 25),
     },
     { merge: true }
   );
+};
+
+const removeTripFromUserProfile = async (db, uid, tripId) => {
+  const userRef = doc(db, 'users', uid);
+  const snap = await getDoc(userRef);
+  if (!snap.exists()) return;
+  const existing = Array.isArray(snap.data().trips) ? snap.data().trips : [];
+  await setDoc(
+    userRef,
+    {
+      trips: existing.filter((t) => t.tripId !== tripId),
+    },
+    { merge: true }
+  );
+};
+
+export const fetchUserTripsOnce = async (uid) => {
+  const { db } = getServices();
+  if (!db || !uid) return [];
+  const snap = await getDoc(doc(db, 'users', uid));
+  if (snap.exists() && Array.isArray(snap.data().trips)) {
+    return snap.data().trips;
+  }
+  return [];
 };
 
 export const subscribeToUserTrips = (uid, onTrips, onError) => {
@@ -195,11 +301,11 @@ export const subscribeToUserTrips = (uid, onTrips, onError) => {
 };
 
 // ----------------------------------------------------------------------------
-// SHARED CLOUD TRIP CRUD + LIVE REAL-TIME SYNC
+// SHARED CLOUD TRIP CRUD: CREATE, JOIN, PUSH, RENAME, DUPLICATE, DELETE, SYNC
 // ----------------------------------------------------------------------------
 export const createSharedCloudTrip = async (user, tripState) => {
   const { db } = getServices();
-  if (!db || !user) throw new Error('Please sign in with Google first.');
+  if (!db || !user) throw new Error('Please sign in first.');
 
   const tripId = generateTripInviteCode();
   const tripRef = doc(db, 'trips', tripId);
@@ -209,14 +315,14 @@ export const createSharedCloudTrip = async (user, tripState) => {
     uid: user.uid,
     displayName: user.displayName,
     email: user.email,
-    photoURL: user.photoURL,
+    photoURL: user.photoURL || '',
     role: 'Owner',
     joinedAt: nowIso,
   };
 
   await setDoc(tripRef, {
     tripId,
-    title: tripState.tripTitle || 'Roamly Trip',
+    title: tripState.tripTitle || 'My Scotland Trip',
     ownerUid: user.uid,
     memberUids: [user.uid],
     collaborators: [collaborator],
@@ -237,7 +343,7 @@ export const createSharedCloudTrip = async (user, tripState) => {
 
 export const joinSharedCloudTrip = async (user, rawCode) => {
   const { db } = getServices();
-  if (!db || !user) throw new Error('Please sign in with Google first.');
+  if (!db || !user) throw new Error('Please sign in first.');
 
   const tripId = normalizeTripCode(rawCode);
   if (!tripId) throw new Error('Please enter a valid Trip Invite Code (e.g., ROAM-7K2P).');
@@ -245,7 +351,9 @@ export const joinSharedCloudTrip = async (user, rawCode) => {
   const tripRef = doc(db, 'trips', tripId);
   const snap = await getDoc(tripRef);
   if (!snap.exists()) {
-    throw new Error(`No shared trip found for code "${tripId}". Double-check the code and try again.`);
+    throw new Error(
+      `No shared trip found for code "${tripId}". Double-check the code and try again.`
+    );
   }
 
   const data = snap.data();
@@ -258,7 +366,7 @@ export const joinSharedCloudTrip = async (user, rawCode) => {
       uid: user.uid,
       displayName: user.displayName,
       email: user.email,
-      photoURL: user.photoURL,
+      photoURL: user.photoURL || '',
       role: 'Editor',
       joinedAt: nowIso,
     };
@@ -284,6 +392,7 @@ export const joinSharedCloudTrip = async (user, rawCode) => {
   return {
     tripId,
     tripData: data.tripData,
+    ownerUid: data.ownerUid || null,
     collaborators: alreadyMember
       ? existingCollabs
       : [
@@ -292,7 +401,7 @@ export const joinSharedCloudTrip = async (user, rawCode) => {
             uid: user.uid,
             displayName: user.displayName,
             email: user.email,
-            photoURL: user.photoURL,
+            photoURL: user.photoURL || '',
             role: 'Editor',
             joinedAt: nowIso,
           },
@@ -307,10 +416,12 @@ export const pushCloudTripUpdate = async (tripId, user, tripState) => {
 
   const tripRef = doc(db, 'trips', tripId);
   const nowIso = new Date().toISOString();
+  const title = tripState.tripTitle || 'My Scotland Trip';
+
   await setDoc(
     tripRef,
     {
-      title: tripState.tripTitle || 'Roamly Trip',
+      title,
       lastEditedBy: {
         uid: user.uid,
         name: user.displayName,
@@ -323,6 +434,82 @@ export const pushCloudTripUpdate = async (tripId, user, tripState) => {
     },
     { merge: true }
   );
+
+  await recordTripOnUserProfile(db, user, tripId, title);
+};
+
+export const renameSharedCloudTrip = async (tripId, user, newTitle) => {
+  const { db } = getServices();
+  if (!db || !user || !tripId) throw new Error('Sign in required.');
+  const cleanTitle = String(newTitle || '').trim();
+  if (!cleanTitle) throw new Error('Trip name cannot be empty.');
+
+  const tripRef = doc(db, 'trips', tripId);
+  const snap = await getDoc(tripRef);
+  if (snap.exists()) {
+    const data = snap.data();
+    const updatedTripData = {
+      ...(data.tripData || {}),
+      tripTitle: cleanTitle,
+    };
+    await setDoc(
+      tripRef,
+      {
+        title: cleanTitle,
+        updatedAt: new Date().toISOString(),
+        clientSessionId: LOCAL_SESSION_ID,
+        tripData: sanitizeForFirestore(updatedTripData),
+      },
+      { merge: true }
+    );
+  }
+  await recordTripOnUserProfile(db, user, tripId, cleanTitle);
+  return cleanTitle;
+};
+
+export const duplicateSharedCloudTrip = async (user, sourceTripId, fallbackState = null) => {
+  const { db } = getServices();
+  if (!db || !user) throw new Error('Sign in required.');
+
+  let sourceData = fallbackState;
+  if (sourceTripId) {
+    const snap = await getDoc(doc(db, 'trips', sourceTripId));
+    if (snap.exists() && snap.data().tripData) {
+      sourceData = snap.data().tripData;
+    }
+  }
+  if (!sourceData) throw new Error('Could not load trip to duplicate.');
+
+  const copyState = {
+    ...sanitizeForFirestore(sourceData),
+    tripTitle: `${sourceData.tripTitle || 'Scotland Trip'} (Copy)`,
+  };
+  const newTripId = await createSharedCloudTrip(user, copyState);
+  return { tripId: newTripId, tripData: copyState };
+};
+
+export const deleteSharedCloudTrip = async (user, tripId) => {
+  const { db } = getServices();
+  if (!db || !user || !tripId) return;
+
+  await removeTripFromUserProfile(db, user.uid, tripId);
+
+  const tripRef = doc(db, 'trips', tripId);
+  const snap = await getDoc(tripRef);
+  if (snap.exists()) {
+    const data = snap.data();
+    if (data.ownerUid === user.uid) {
+      await deleteDoc(tripRef);
+    } else {
+      const nextCollabs = (data.collaborators || []).filter((c) => c.uid !== user.uid);
+      const nextUids = (data.memberUids || []).filter((id) => id !== user.uid);
+      await setDoc(
+        tripRef,
+        { collaborators: nextCollabs, memberUids: nextUids },
+        { merge: true }
+      );
+    }
+  }
 };
 
 export const subscribeToSharedTrip = (tripId, onUpdate, onError) => {
@@ -337,6 +524,7 @@ export const subscribeToSharedTrip = (tripId, onUpdate, onError) => {
       const data = snap.data();
       onUpdate({
         tripId,
+        ownerUid: data.ownerUid || null,
         tripData: data.tripData,
         collaborators: Array.isArray(data.collaborators) ? data.collaborators : [],
         lastEditedBy: data.lastEditedBy || null,

@@ -1,7 +1,9 @@
 // ============================================================================
-// Roamly v35.4 — Main Application Shell
-// Restores AI Route Optimization (Trip Loop + Daily Stop Spatial Optimizer
-// with Exact Miles/Mins Saved & 1-Click Undo) + Google Sign-In & Cloud Sync
+// Roamly v35.5 — Main Application Shell
+// Complete Auth (Google + Email/Password + Forgot Password), Automatic Clean-
+// Slate Scotland Workspace on New Sign-In, Cloud Trip Rename/Duplicate/Delete,
+// Linked Collaborator Accounts, Live Activity Feed, Inline Stop Editing,
+// 5-Second Undo Toasts, AI Route Optimizers & Polished Itinerary UX
 // File: src/App.tsx (or src/App.jsx)
 // ============================================================================
 
@@ -35,6 +37,7 @@ import {
   RefreshCw,
   Cloud,
   LogIn,
+  Undo2,
 } from 'lucide-react';
 import {
   STORAGE_KEY,
@@ -46,6 +49,8 @@ import {
 } from './utils/formatters';
 import {
   createInitialState,
+  createBlankScotlandState,
+  createDemoScotlandState,
   createDefaultCareAddOns,
 } from './data/defaultTrip';
 import { HOTELS_BY_ID, VENUES_BY_ID } from './data/catalog';
@@ -68,11 +73,18 @@ import {
 import {
   subscribeToAuth,
   signInWithGoogleAccount,
-  signOutGoogleAccount,
+  signInWithEmailAccount,
+  signUpWithEmailAccount,
+  sendEmailPasswordReset,
+  signOutAccount,
+  fetchUserTripsOnce,
   subscribeToUserTrips,
   createSharedCloudTrip,
   joinSharedCloudTrip,
   pushCloudTripUpdate,
+  renameSharedCloudTrip,
+  duplicateSharedCloudTrip,
+  deleteSharedCloudTrip,
   subscribeToSharedTrip,
   readCloudTripCodeFromUrl,
   buildCloudInviteUrl,
@@ -137,7 +149,7 @@ const ADDON_LABELS = {
 };
 
 const hydrateSavedState = (parsed) => {
-  const base = createInitialState();
+  const base = createBlankScotlandState(null);
   if (!parsed || !Array.isArray(parsed.days) || !Array.isArray(parsed.cities)) {
     return base;
   }
@@ -152,30 +164,31 @@ const hydrateSavedState = (parsed) => {
     photo: { ...defaults.photo, ...(savedCare.photo || {}) },
   };
 
-  const baseTravelerById = Object.fromEntries(base.travelers.map((t) => [t.id, t]));
-  const mergedTravelers = (parsed.travelers || base.travelers).map((t) => {
-    const seed = baseTravelerById[t.id] || {};
-    return {
-      passportExpiry: seed.passportExpiry || '',
-      ktn: seed.ktn || '',
-      seatPref: seed.seatPref || 'Window',
-      etaStatus: seed.etaStatus || 'Not Applied',
-      ...t,
-    };
-  });
+  const mergedTravelers = (parsed.travelers || base.travelers).map((t) => ({
+    uid: null,
+    email: '',
+    photoURL: '',
+    passportExpiry: '',
+    ktn: '',
+    seatPref: 'Window',
+    etaStatus: 'Not Applied',
+    ...t,
+  }));
 
   const { infantMode: _legacyInfant, votes: _legacyVotes, ...cleanParsed } = parsed;
   return {
     ...base,
     ...cleanParsed,
+    countryContext: parsed.countryContext || 'Scotland',
     budgetCapUSD: Number(parsed.budgetCapUSD) || base.budgetCapUSD,
     travelers: mergedTravelers,
     careAddOns: mergedCareAddOns,
     insuranceInfo: { ...base.insuranceInfo, ...(parsed.insuranceInfo || {}) },
-    stopStatuses: { ...base.stopStatuses, ...(parsed.stopStatuses || {}) },
-    memories: { ...base.memories, ...(parsed.memories || {}) },
+    stopStatuses: { ...(parsed.stopStatuses || {}) },
+    memories: { ...(parsed.memories || {}) },
     packingBags: { ...(parsed.packingBags || {}) },
-    delayLogs: Array.isArray(parsed.delayLogs) ? parsed.delayLogs : base.delayLogs,
+    delayLogs: Array.isArray(parsed.delayLogs) ? parsed.delayLogs : [],
+    activityLog: Array.isArray(parsed.activityLog) ? parsed.activityLog : [],
   };
 };
 
@@ -194,10 +207,10 @@ function RoamlyMain() {
     } catch (_err) {
       // ignore corrupted storage
     }
-    return createInitialState();
+    return createInitialState(null);
   });
 
-  // Google Account & Real-Time Cloud Sync State
+  // Auth & Real-Time Cloud Sync State (v35.5)
   const [cloudUser, setCloudUser] = useState(null);
   const [authBusy, setAuthBusy] = useState(false);
   const [activeCloudTripId, setActiveCloudTripId] = useState(() => {
@@ -216,6 +229,8 @@ function RoamlyMain() {
   );
 
   const suppressNextCloudPushRef = useRef(false);
+  const lastAuthedUidRef = useRef(null);
+  const toastTimerRef = useRef(null);
 
   // Night-Flight Dark Mode
   const [darkMode, setDarkMode] = useState(() => {
@@ -271,10 +286,17 @@ function RoamlyMain() {
   // Navigation & Live Controls
   const [activeTab, setActiveTab] = useState('itinerary');
   const [hubSubTab, setHubSubTab] = useState('accounts');
-  const [selectedDayId, setSelectedDayId] = useState('d2');
+  const [selectedDayId, setSelectedDayId] = useState(() => state.days[0]?.id || 'd1');
   const [liveMode, setLiveMode] = useState(false);
-  const [toast, setToast] = useState(null);
+  const [toast, setToast] = useState(null); // { msg, undoLabel?, onUndo? }
   const [bookingQueue, setBookingQueue] = useState([]);
+
+  // Keep selectedDayId valid whenever days change (e.g., Clean Slate <-> Demo or city delete)
+  useEffect(() => {
+    if (state.days.length > 0 && !state.days.some((d) => d.id === selectedDayId)) {
+      setSelectedDayId(state.days[0].id);
+    }
+  }, [state.days, selectedDayId]);
 
   // Highlight, AI Route Optimization & Undo Buffers
   const [highlightedStopId, setHighlightedStopId] = useState(null);
@@ -312,23 +334,93 @@ function RoamlyMain() {
   const [tripWrappedOpen, setTripWrappedOpen] = useState(false);
   const [healthModalOpen, setHealthModalOpen] = useState(false);
 
-  const showToast = useCallback((msg) => {
-    setToast(msg);
-    setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 3400);
+  const actorName = cloudUser?.displayName || state.travelers?.[0]?.name || 'Traveler';
+
+  const appendActivity = useCallback(
+    (prev, text) => {
+      const entry = {
+        id: `act_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        at: new Date().toISOString(),
+        by: actorName,
+        text,
+      };
+      return [entry, ...(prev.activityLog || [])].slice(0, 30);
+    },
+    [actorName]
+  );
+
+  // Smart Toast supporting optional 5-second Undo button
+  const showToast = useCallback((msg, undoOpts = null) => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    const payload = undoOpts ? { msg, ...undoOpts } : { msg };
+    setToast(payload);
+    toastTimerRef.current = setTimeout(() => {
+      setToast(null);
+    }, undoOpts ? 5200 : 3400);
   }, []);
 
-  // 1. Subscribe to Google Auth state
+  // Helper: Load a user's workspace cleanly on fresh sign-in
+  // Returning users automatically open their latest saved cloud trip;
+  // Brand-new users automatically get a Clean Slate Scotland workspace!
+  const initializeWorkspaceForSignedInUser = useCallback(
+    async (user) => {
+      if (!user || pendingInviteCode) return;
+      try {
+        const trips = await fetchUserTripsOnce(user.uid);
+        const preferredTripId =
+          activeCloudTripId && trips.some((t) => t.tripId === activeCloudTripId)
+            ? activeCloudTripId
+            : trips[0]?.tripId || null;
+
+        if (preferredTripId) {
+          const res = await joinSharedCloudTrip(user, preferredTripId);
+          suppressNextCloudPushRef.current = true;
+          if (res.tripData) setState(hydrateSavedState(res.tripData));
+          setActiveCloudTripId(res.tripId);
+          setCloudMeta({
+            collaborators: res.collaborators || [],
+            lastEditedBy: res.lastEditedBy || null,
+          });
+          setSyncStatus('Synced');
+          showToast(`Welcome back, ${user.displayName.split(' ')[0]}! Loaded your cloud trip.`);
+        } else {
+          // Brand-new account -> Clean Slate Scotland canvas!
+          suppressNextCloudPushRef.current = true;
+          const clean = createBlankScotlandState(user);
+          setState(clean);
+          setActiveCloudTripId(null);
+          setCloudMeta({ collaborators: [], lastEditedBy: null });
+          setSelectedDayId(clean.days[0]?.id || 'd1');
+          setSyncStatus('Local');
+          showToast(
+            `Welcome, ${user.displayName.split(' ')[0]}! Fresh Scotland canvas ready — click "Save to Cloud" anytime.`
+          );
+        }
+      } catch (_err) {
+        // fallback gracefully if offline
+      }
+    },
+    [activeCloudTripId, pendingInviteCode, showToast]
+  );
+
+  // 1. Subscribe to Firebase Auth (Google & Email/Password)
   useEffect(() => {
     return subscribeToAuth((user) => {
       setCloudUser(user);
       if (!user) {
+        lastAuthedUidRef.current = null;
         setMyCloudTrips([]);
         setSyncStatus('Local');
+        return;
+      }
+      if (lastAuthedUidRef.current !== user.uid) {
+        lastAuthedUidRef.current = user.uid;
+        initializeWorkspaceForSignedInUser(user);
       }
     });
-  }, []);
+  }, [initializeWorkspaceForSignedInUser]);
 
-  // 2. Subscribe to signed-in user's list of cloud trips
+  // 2. Subscribe to signed-in user's Cloud Trips list
   useEffect(() => {
     if (!cloudUser?.uid) return undefined;
     return subscribeToUserTrips(cloudUser.uid, (trips) => {
@@ -341,7 +433,7 @@ function RoamlyMain() {
     if (!pendingInviteCode) return;
     if (!cloudUser) {
       setAccountModalOpen(true);
-      showToast(`Sign in with Google to join shared trip ${pendingInviteCode}!`);
+      showToast(`Sign in to join shared trip ${pendingInviteCode}!`);
       return;
     }
     let cancelled = false;
@@ -421,21 +513,53 @@ function RoamlyMain() {
     return () => clearTimeout(timer);
   }, [state, cloudUser, activeCloudTripId]);
 
+  // Auth & Cloud Trip Management Handlers
   const handleSignInGoogle = async () => {
     setAuthBusy(true);
     try {
-      const user = await signInWithGoogleAccount();
-      showToast(`Welcome, ${user.displayName}!`);
+      await signInWithGoogleAccount();
     } finally {
       setAuthBusy(false);
     }
   };
 
-  const handleSignOutGoogle = async () => {
-    await signOutGoogleAccount();
+  const handleSignInEmail = async (email, password) => {
+    setAuthBusy(true);
+    try {
+      await signInWithEmailAccount(email, password);
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleSignUpEmail = async (name, email, password) => {
+    setAuthBusy(true);
+    try {
+      await signUpWithEmailAccount(name, email, password);
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleResetPassword = async (email) => {
+    setAuthBusy(true);
+    try {
+      await sendEmailPasswordReset(email);
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    await signOutAccount();
+    lastAuthedUidRef.current = null;
     setActiveCloudTripId(null);
     setCloudMeta({ collaborators: [], lastEditedBy: null });
-    showToast('Signed out — local copy kept safely in your browser');
+    const clean = createBlankScotlandState(null);
+    setState(clean);
+    setSelectedDayId(clean.days[0]?.id || 'd1');
+    setSyncStatus('Local');
+    showToast('Signed out & refreshed to a clean local Scotland slate');
   };
 
   const handleCreateCloudTrip = async () => {
@@ -464,7 +588,7 @@ function RoamlyMain() {
         lastEditedBy: res.lastEditedBy || null,
       });
       setSyncStatus('Synced');
-      showToast(`Connected to shared trip ${res.tripId}!`);
+      showToast(`Opened shared trip ${res.tripId}!`);
     } finally {
       setAuthBusy(false);
     }
@@ -475,6 +599,83 @@ function RoamlyMain() {
     setCloudMeta({ collaborators: [], lastEditedBy: null });
     setSyncStatus('Local');
     showToast('Disconnected from live sync — editing local copy');
+  };
+
+  const handleRenameCloudTrip = async (tripId, newTitle) => {
+    if (!cloudUser) return;
+    setAuthBusy(true);
+    try {
+      const clean = await renameSharedCloudTrip(tripId, cloudUser, newTitle);
+      if (tripId === activeCloudTripId) {
+        suppressNextCloudPushRef.current = true;
+        setState((prev) => ({ ...prev, tripTitle: clean }));
+      }
+      showToast(`Renamed trip to "${clean}"`);
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleDuplicateCloudTrip = async (sourceTripId) => {
+    if (!cloudUser) return;
+    setAuthBusy(true);
+    try {
+      const res = await duplicateSharedCloudTrip(
+        cloudUser,
+        sourceTripId,
+        sourceTripId === activeCloudTripId ? state : null
+      );
+      suppressNextCloudPushRef.current = true;
+      setState(hydrateSavedState(res.tripData));
+      setActiveCloudTripId(res.tripId);
+      setSyncStatus('Synced');
+      showToast(`Duplicated trip (${res.tripId})!`);
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleDeleteCloudTrip = async (tripId) => {
+    if (!cloudUser) return;
+    setAuthBusy(true);
+    try {
+      await deleteSharedCloudTrip(cloudUser, tripId);
+      if (tripId === activeCloudTripId) {
+        setActiveCloudTripId(null);
+        setCloudMeta({ collaborators: [], lastEditedBy: null });
+        const clean = createBlankScotlandState(cloudUser);
+        setState(clean);
+        setSelectedDayId(clean.days[0]?.id || 'd1');
+        setSyncStatus('Local');
+      }
+      showToast(`Deleted cloud trip ${tripId}`);
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleStartCleanSlate = () => {
+    setActiveCloudTripId(null);
+    setCloudMeta({ collaborators: [], lastEditedBy: null });
+    setSyncStatus('Local');
+    const clean = createBlankScotlandState(cloudUser);
+    setState(clean);
+    setSelectedDayId(clean.days[0]?.id || 'd1');
+    setTripRouteBanner(null);
+    setDayRouteBanner(null);
+    showToast('Started a clean Scotland canvas! Save to Cloud whenever ready.');
+  };
+
+  const handleLoadScotlandDemo = () => {
+    setActiveCloudTripId(null);
+    setCloudMeta({ collaborators: [], lastEditedBy: null });
+    setSyncStatus('Local');
+    const demo = createDemoScotlandState();
+    setState(demo);
+    setSelectedDayId('d2');
+    setTripRouteBanner(null);
+    setDayRouteBanner(null);
+    showToast('Loaded Sample Scotland Highlands & Skye Demo!');
   };
 
   useEffect(() => {
@@ -571,12 +772,13 @@ function RoamlyMain() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  const updateDayStops = (dayId, updater) => {
+  const updateDayStops = (dayId, updater, activityText = null) => {
     setState((prev) => ({
       ...prev,
       days: prev.days.map((d) =>
         d.id === dayId ? { ...d, stops: sortByStartMins(updater(d.stops, d)) } : d
       ),
+      activityLog: activityText ? appendActivity(prev, activityText) : prev.activityLog,
     }));
   };
 
@@ -607,7 +809,59 @@ function RoamlyMain() {
     dayRouteUndo,
     dayRouteBanner,
 
-    // NEW v35.4: AI Optimize Multi-City Trip Loop
+    // Linked Collaborator Account Actions (v35.5)
+    linkAccountToTraveler: (travelerId) => {
+      if (!cloudUser) return;
+      setState((prev) => ({
+        ...prev,
+        travelers: prev.travelers.map((t) =>
+          t.id === travelerId
+            ? {
+                ...t,
+                uid: cloudUser.uid,
+                email: cloudUser.email,
+                photoURL: cloudUser.photoURL || '',
+                name: t.name === 'Lead Traveler' ? cloudUser.displayName : t.name,
+              }
+            : t
+        ),
+        activityLog: appendActivity(prev, 'linked their account to a traveler profile'),
+      }));
+      showToast(`Linked ${cloudUser.displayName}'s account to traveler profile!`);
+    },
+    addSignedInUserAsTraveler: () => {
+      if (!cloudUser) return;
+      setState((prev) => {
+        if (prev.travelers.some((t) => t.uid === cloudUser.uid)) return prev;
+        const newTraveler = {
+          id: `t_${cloudUser.uid.slice(0, 8)}_${Date.now().toString().slice(-3)}`,
+          uid: cloudUser.uid,
+          email: cloudUser.email,
+          photoURL: cloudUser.photoURL || '',
+          name: cloudUser.displayName,
+          role: 'Co-Traveler',
+          pace: 'Balanced',
+          rhythm: 'Mid-Morning',
+          budgetTier: 'Upscale',
+          interests: ['History', 'Views', 'Foodie'],
+          foodGenres: ['Scottish', 'Coffee'],
+          dietary: ['No Restrictions'],
+          styleSummary: 'Collaborating live on this Scotland trip.',
+          passportExpiry: '',
+          ktn: '',
+          seatPref: 'Window',
+          etaStatus: 'Not Applied',
+        };
+        return {
+          ...prev,
+          travelers: [...prev.travelers, newTraveler],
+          activityLog: appendActivity(prev, 'joined the traveler roster'),
+        };
+      });
+      showToast(`Added ${cloudUser.displayName} to your traveler roster!`);
+    },
+
+    // AI Optimize Multi-City Trip Loop
     optimizeTripRoute: () => {
       const res = optimizeTripRouteOrder(state);
       if (!res.changed) {
@@ -629,6 +883,10 @@ function RoamlyMain() {
         ...prev,
         cities: res.nextCities,
         days: res.nextDays,
+        activityLog: appendActivity(
+          prev,
+          `AI-optimized trip route (saved ${res.savedMiles} mi)`
+        ),
       }));
       setTripRouteBanner({
         alreadyOptimal: false,
@@ -655,7 +913,7 @@ function RoamlyMain() {
     },
     clearTripRouteBanner: () => setTripRouteBanner(null),
 
-    // NEW v35.4: AI Optimize Daily Itinerary Stop Order & Timing
+    // AI Optimize Daily Itinerary Stop Order & Timing
     optimizeDayRoute: (dayId) => {
       const day = state.days.find((d) => d.id === dayId);
       if (!day) return;
@@ -674,7 +932,11 @@ function RoamlyMain() {
         return;
       }
       setDayRouteUndo({ dayId, prevStops: day.stops });
-      updateDayStops(dayId, () => res.nextStops);
+      updateDayStops(
+        dayId,
+        () => res.nextStops,
+        `AI-optimized Day ${day.dayNum} (${day.city}) route`
+      );
       setDayRouteBanner({
         dayId,
         alreadyOptimal: false,
@@ -741,7 +1003,7 @@ function RoamlyMain() {
     },
 
     updateBudgetCap: (capUSD) => {
-      setState((prev) => ({ ...prev, budgetCapUSD: Number(capUSD) || 5500 }));
+      setState((prev) => ({ ...prev, budgetCapUSD: Number(capUSD) || 4500 }));
       showToast(`Updated Target Budget Cap to $${Number(capUSD).toLocaleString()}`);
     },
 
@@ -781,16 +1043,7 @@ function RoamlyMain() {
           stops:
             i === 0 && starterStop
               ? [{ id: `s_start_${Date.now()}`, ...starterStop }]
-              : [
-                  {
-                    id: `s_open_${i}_${Date.now()}`,
-                    title: `Flexible Exploration Day in ${name}`,
-                    startTime: '10:30',
-                    durationMins: 90,
-                    costUSD: 0,
-                    note: `Tap "Add & Discover" or "45 Free Mins" to customize your day in ${name}.`,
-                  },
-                ],
+              : [],
         }));
 
         const nextDays = [...prev.days];
@@ -809,7 +1062,12 @@ function RoamlyMain() {
           date: addDaysISO(prev.startDate, idx),
         }));
 
-        return { ...prev, cities: nextCities, days: redatedDays };
+        return {
+          ...prev,
+          cities: nextCities,
+          days: redatedDays,
+          activityLog: appendActivity(prev, `added ${name} (${nights} nt) to the route`),
+        };
       });
       setTripRouteBanner(null);
       showToast(`Added ${name} (${nights} nt) — click "AI Optimize Route" to place it cleanly!`);
@@ -843,19 +1101,27 @@ function RoamlyMain() {
           date: addDaysISO(prev.startDate, i),
         }));
 
-        return { ...prev, cities: nextCities, days: redated };
+        return {
+          ...prev,
+          cities: nextCities,
+          days: redated,
+          activityLog: appendActivity(prev, `reordered route cities`),
+        };
       });
       setTripRouteBanner(null);
       showToast('Reordered route cities & updated day dates');
     },
 
     removeCity: (cityId) => {
-      setState((prev) => {
-        const overnight = prev.cities.filter((c) => c.nights > 0);
-        if (overnight.length <= 1) return prev;
-        const targetCity = prev.cities.find((c) => c.id === cityId);
-        if (!targetCity || targetCity.nights === 0) return prev;
+      const overnight = state.cities.filter((c) => c.nights > 0);
+      if (overnight.length <= 1) return;
+      const targetCity = state.cities.find((c) => c.id === cityId);
+      if (!targetCity || targetCity.nights === 0) return;
 
+      const snapshotCities = state.cities;
+      const snapshotDays = state.days;
+
+      setState((prev) => {
         const nextCities = prev.cities.filter((c) => c.id !== cityId);
         const nextDays = prev.days
           .filter((d) => d.cityId !== cityId)
@@ -865,14 +1131,21 @@ function RoamlyMain() {
             date: addDaysISO(prev.startDate, idx),
           }));
 
-        if (nextDays.length > 0 && !nextDays.some((d) => d.id === selectedDayId)) {
-          setSelectedDayId(nextDays[0].id);
-        }
-
-        return { ...prev, cities: nextCities, days: nextDays };
+        return {
+          ...prev,
+          cities: nextCities,
+          days: nextDays,
+          activityLog: appendActivity(prev, `removed ${targetCity.name} from route`),
+        };
       });
       setTripRouteBanner(null);
-      showToast('Removed destination city & recalibrated dates');
+      showToast(`Removed ${targetCity.name}`, {
+        undoLabel: 'Undo',
+        onUndo: () => {
+          setState((prev) => ({ ...prev, cities: snapshotCities, days: snapshotDays }));
+          showToast(`Restored ${targetCity.name}`);
+        },
+      });
     },
 
     updateTripMeta: (patch) => {
@@ -916,16 +1189,7 @@ function RoamlyMain() {
             cityId,
             city: cityObj.city || cityObj.name,
             weather: { condition: 'partly', tempF: 61, rainChance: 25 },
-            stops: [
-              {
-                id: `s_flex_${Date.now()}`,
-                title: `Open Exploration Day in ${cityObj.city || cityObj.name}`,
-                startTime: '10:30',
-                durationMins: 90,
-                costUSD: 0,
-                note: 'Added via Trip Builder — tap "Add & Discover" or "45 Free Mins" to fill!',
-              },
-            ],
+            stops: [],
           };
           const insertAt = lastIdx >= 0 ? lastIdx + 1 : nextDays.length - 1;
           nextDays.splice(insertAt, 0, newDay);
@@ -999,12 +1263,19 @@ function RoamlyMain() {
       };
       setState((prev) => {
         const nextWallet = [newWalletPass, ...(prev.wallet || [])];
-        if (!targetDayId) return { ...prev, wallet: nextWallet };
+        if (!targetDayId) {
+          return {
+            ...prev,
+            wallet: nextWallet,
+            activityLog: appendActivity(prev, `imported ${parsed.code} to Wallet`),
+          };
+        }
         const newStopId = `s_magic_${Date.now()}`;
         return {
           ...prev,
           wallet: nextWallet,
           stopStatuses: { ...(prev.stopStatuses || {}), [newStopId]: 'booked' },
+          activityLog: appendActivity(prev, `imported "${parsed.title}" (${parsed.code})`),
           days: prev.days.map((d) =>
             d.id === targetDayId
               ? {
@@ -1046,11 +1317,20 @@ function RoamlyMain() {
       showToast('Updated Cash vs. Points redemption mode');
     },
     assignHotelToCity: (cityId, hotelId) => {
+      const hotelName = HOTELS_BY_ID[hotelId]?.name || 'selected hotel';
       setState((prev) => ({
         ...prev,
         cities: prev.cities.map((c) => (c.id === cityId ? { ...c, hotelId } : c)),
+        activityLog: appendActivity(prev, `selected hotel: ${hotelName}`),
       }));
-      showToast(`Updated hotel to ${HOTELS_BY_ID[hotelId]?.name || 'selected hotel'}`);
+      showToast(`Updated hotel to ${hotelName}`);
+    },
+
+    // Inline Stop Details Editor (Duration, Cost, Personal Note — v35.5)
+    updateStopDetails: (dayId, stopId, patch) => {
+      updateDayStops(dayId, (stops) =>
+        stops.map((s) => (s.id === stopId ? { ...s, ...patch } : s))
+      );
     },
 
     fixStopTime: (dayId, stopId, newTime) => {
@@ -1059,19 +1339,43 @@ function RoamlyMain() {
       );
       showToast(`Rescheduled stop to ${formatTime12(newTime)}`);
     },
+
+    // Smart 5-Second Undo Toast on Delete Stop (v35.5)
     deleteStop: (dayId, stopId) => {
-      updateDayStops(dayId, (stops) => stops.filter((s) => s.id !== stopId));
-      showToast('Removed stop from itinerary');
+      const targetDay = state.days.find((d) => d.id === dayId);
+      const removed = targetDay?.stops.find((s) => s.id === stopId);
+      if (!removed) return;
+      const stopName =
+        (removed.venueId && VENUES_BY_ID[removed.venueId]?.name) ||
+        removed.title ||
+        'Stop';
+
+      updateDayStops(
+        dayId,
+        (stops) => stops.filter((s) => s.id !== stopId),
+        `removed "${stopName}" from Day ${targetDay?.dayNum || ''}`
+      );
+      showToast(`Removed "${stopName}"`, {
+        undoLabel: 'Undo',
+        onUndo: () => {
+          updateDayStops(dayId, (stops) => [...stops, removed]);
+          showToast(`Restored "${stopName}"`);
+        },
+      });
     },
+
     swapStopVenue: (dayId, stopId, newVenueId) => {
       const v = VENUES_BY_ID[newVenueId];
       if (!v) return;
-      updateDayStops(dayId, (stops) =>
-        stops.map((s) =>
-          s.id === stopId
-            ? { ...s, venueId: v.id, durationMins: v.durationMins, rainSwappedFrom: undefined }
-            : s
-        )
+      updateDayStops(
+        dayId,
+        (stops) =>
+          stops.map((s) =>
+            s.id === stopId
+              ? { ...s, venueId: v.id, durationMins: v.durationMins, rainSwappedFrom: undefined }
+              : s
+          ),
+        `swapped stop to ${v.name}`
       );
       showToast(`Swapped to ${v.name}`);
     },
@@ -1126,6 +1430,8 @@ function RoamlyMain() {
       const toDay = state.days.find((d) => d.id === toDayId);
       const moving = fromDay?.stops.find((s) => s.id === stopId);
       if (!moving || moving.anchor || !toDay) return;
+      const stopName =
+        (moving.venueId && VENUES_BY_ID[moving.venueId]?.name) || moving.title || 'Stop';
 
       setState((prev) => ({
         ...prev,
@@ -1138,6 +1444,7 @@ function RoamlyMain() {
           }
           return d;
         }),
+        activityLog: appendActivity(prev, `moved "${stopName}" to Day ${toDay.dayNum}`),
       }));
       setSelectedDayId(toDayId);
       showToast(`Moved stop to Day ${toDay.dayNum} (${toDay.city})`);
@@ -1165,7 +1472,11 @@ function RoamlyMain() {
         costUSD: 0,
         note: `${pitStop.type} · +${pitStop.detourMins}m detour · ${pitStop.tags.join(' · ')}`,
       };
-      updateDayStops(dayId, (stops) => [...stops, newStop]);
+      updateDayStops(
+        dayId,
+        (stops) => [...stops, newStop],
+        `added pit-stop "${pitStop.name}" to Day ${targetDay.dayNum}`
+      );
       showToast(`Added ${pitStop.name} to Day ${targetDay.dayNum}`);
     },
 
@@ -1178,7 +1489,11 @@ function RoamlyMain() {
         return;
       }
       setRainUndo({ dayId, prevStops: day.stops });
-      updateDayStops(dayId, () => nextStops);
+      updateDayStops(
+        dayId,
+        () => nextStops,
+        `applied Rain-Safe Plan B on Day ${day.dayNum}`
+      );
       showToast(`Rain-Safe Plan B applied (${swappedCount} outdoor stop swapped indoors)`);
     },
     undoRainSafePlan: () => {
@@ -1188,20 +1503,21 @@ function RoamlyMain() {
       showToast('Restored original weather schedule');
     },
     applyJetLagDay1: () => {
-      const day1 = state.days.find((d) => d.id === 'd1');
+      const day1 = state.days.find((d) => d.id === 'd1') || state.days[0];
       if (!day1) return;
       const cityObj = state.cities.find((c) => c.id === day1.cityId);
       const hotel = HOTELS_BY_ID[cityObj?.hotelId];
       setJetLagUndo(day1.stops);
       const gentleStops = buildJetLagDay1(day1, state.arrivalHub, hotel, state.careAddOns);
-      updateDayStops('d1', () => gentleStops);
-      setSelectedDayId('d1');
+      updateDayStops(day1.id, () => gentleStops, 'applied Day-1 Jet-Lag Gentle Plan');
+      setSelectedDayId(day1.id);
       setActiveTab('itinerary');
       showToast('Applied Day-1 Jet-Lag Gentle Plan around hotel check-in');
     },
     undoJetLagDay1: () => {
       if (!jetLagUndo) return;
-      updateDayStops('d1', () => jetLagUndo);
+      const day1Id = state.days[0]?.id || 'd1';
+      updateDayStops(day1Id, () => jetLagUndo);
       setJetLagUndo(null);
       showToast('Restored previous Day 1 schedule');
     },
@@ -1336,6 +1652,10 @@ function RoamlyMain() {
       setState((prev) => ({
         ...prev,
         expenses: [{ id: `ex_${Date.now()}`, ...expense }, ...(prev.expenses || [])],
+        activityLog: appendActivity(
+          prev,
+          `logged expense "${expense.title}" ($${expense.amountUSD})`
+        ),
       }));
       showToast(`Logged receipt: ${expense.title}`);
     },
@@ -1367,6 +1687,7 @@ function RoamlyMain() {
       setState((prev) => ({
         ...prev,
         wallet: [{ id: `w_${Date.now()}`, ...item }, ...(prev.wallet || [])],
+        activityLog: appendActivity(prev, `saved ${item.code} to Wallet`),
       }));
       showToast(`Saved ${item.code} to Wallet`);
     },
@@ -1386,8 +1707,9 @@ function RoamlyMain() {
         next.arrivalHub = draft;
         const hub = HUBS_BY_ID[draft.hubId] || TRANSPORT_HUBS[0];
         const arrDur = (Number(draft.customsMins) || 45) + (Number(draft.transferMins) || 30);
+        const firstDayId = prev.days[0]?.id;
         next.days = prev.days.map((d) =>
-          d.id === 'd1'
+          d.id === firstDayId
             ? {
                 ...d,
                 stops: sortByStartMins(
@@ -1436,6 +1758,7 @@ function RoamlyMain() {
             : d
         );
       }
+      next.activityLog = appendActivity(prev, `updated ${kind} hub`);
       return next;
     });
     showToast(`Updated ${kind} hub & synced itinerary timeline`);
@@ -1443,6 +1766,9 @@ function RoamlyMain() {
 
   const handleSaveTraveler = (travelerObj, isEdit) => {
     const withDocDefaults = {
+      uid: null,
+      email: '',
+      photoURL: '',
       passportExpiry: '',
       ktn: '',
       seatPref: 'Window',
@@ -1454,6 +1780,10 @@ function RoamlyMain() {
       travelers: isEdit
         ? prev.travelers.map((t) => (t.id === withDocDefaults.id ? withDocDefaults : t))
         : [...prev.travelers, withDocDefaults],
+      activityLog: appendActivity(
+        prev,
+        isEdit ? `updated ${travelerObj.name}'s profile` : `added traveler ${travelerObj.name}`
+      ),
     }));
     showToast(
       isEdit ? `Updated ${travelerObj.name}'s profile` : `Added ${travelerObj.name} to trip`
@@ -1462,6 +1792,7 @@ function RoamlyMain() {
 
   const handleLogDelayAndRipple = (logEntry) => {
     const shiftMins = Math.round((Number(logEntry.delayHours) || 1) * 60);
+    const firstDayId = state.days[0]?.id || 'd1';
     setState((prev) => ({
       ...prev,
       delayLogs: [{ id: `dl_${Date.now()}`, ...logEntry }, ...(prev.delayLogs || [])],
@@ -1470,7 +1801,7 @@ function RoamlyMain() {
         landingTime: fromMins(toMins(prev.arrivalHub.landingTime) + shiftMins),
       },
       days: prev.days.map((d) =>
-        d.id === 'd1'
+        d.id === firstDayId
           ? {
               ...d,
               stops: sortByStartMins(
@@ -1484,7 +1815,7 @@ function RoamlyMain() {
           : d
       ),
     }));
-    setSelectedDayId('d1');
+    setSelectedDayId(firstDayId);
     setActiveTab('itinerary');
     showToast(`Logged ${logEntry.region} delay proof & rippled Day 1 by +${shiftMins}m!`);
   };
@@ -1493,7 +1824,7 @@ function RoamlyMain() {
     const day = state.days.find((d) => d.id === dayId);
     if (!day) return;
     const sorted = sortByStartMins((day.stops || []).filter((s) => !s.skipped));
-    let targetTime = '16:00';
+    let targetTime = sorted.length === 0 ? '11:00' : '16:00';
     for (let i = 0; i < sorted.length - 1; i += 1) {
       const endA = toMins(sorted[i].startTime) + (sorted[i].durationMins || 60);
       const startB = toMins(sorted[i + 1].startTime);
@@ -1502,17 +1833,21 @@ function RoamlyMain() {
         break;
       }
     }
-    updateDayStops(dayId, (stops) => [
-      ...stops,
-      {
-        id: `s_ser_${gem.id}_${Date.now()}`,
-        title: `✨ ${gem.name}`,
-        startTime: targetTime,
-        durationMins: gem.durationMins,
-        costUSD: gem.costUSD,
-        note: `${gem.category} (${gem.walkMins}m away) · ${gem.note}`,
-      },
-    ]);
+    updateDayStops(
+      dayId,
+      (stops) => [
+        ...stops,
+        {
+          id: `s_ser_${gem.id}_${Date.now()}`,
+          title: `✨ ${gem.name}`,
+          startTime: targetTime,
+          durationMins: gem.durationMins,
+          costUSD: gem.costUSD,
+          note: `${gem.category} (${gem.walkMins}m away) · ${gem.note}`,
+        },
+      ],
+      `added 45-min gem "${gem.name}" to Day ${day.dayNum}`
+    );
     showToast(`Dropped "${gem.name}" into Day ${day.dayNum} at ${formatTime12(targetTime)}!`);
   };
 
@@ -1585,7 +1920,7 @@ function RoamlyMain() {
                     Roamly
                   </span>
                   <span className="px-2 py-0.5 rounded-full bg-gradient-to-r from-[#16322B] to-[#C85A32] text-white text-[10px] font-extrabold">
-                    v35.4
+                    v35.5
                   </span>
                 </div>
                 <div className="text-[11px] font-semibold text-[#6B726E] flex items-center gap-1.5">
@@ -1727,7 +2062,7 @@ function RoamlyMain() {
                 <Save className="h-3.5 w-3.5" />
               </button>
 
-              {/* Google Sign-In Profile & Live Cloud Sync Button */}
+              {/* Profile & Cloud Sync Trigger */}
               <button
                 type="button"
                 onClick={() => setAccountModalOpen(true)}
@@ -1739,7 +2074,7 @@ function RoamlyMain() {
                 title={
                   cloudUser
                     ? `Signed in as ${cloudUser.displayName} (${syncStatus})`
-                    : 'Sign in with Google for live shared cloud trips'
+                    : 'Sign in with Google or Email/Password for live shared cloud trips'
                 }
               >
                 {cloudUser ? (
@@ -1845,11 +2180,25 @@ function RoamlyMain() {
         )}
       </main>
 
-      {/* TOAST FEEDBACK */}
+      {/* SMART TOAST FEEDBACK (With 5-Second Undo Button for Deletes!) */}
       {toast && (
-        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-full bg-[#16322B] text-white text-xs font-extrabold shadow-xl flex items-center gap-2 border border-white/15">
+        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-full bg-[#16322B] text-white text-xs font-extrabold shadow-xl flex items-center gap-2.5 border border-white/15">
           <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" />
-          <span>{toast}</span>
+          <span>{toast.msg}</span>
+          {toast.onUndo && (
+            <button
+              type="button"
+              onClick={() => {
+                const fn = toast.onUndo;
+                setToast(null);
+                fn();
+              }}
+              className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-400 hover:bg-amber-300 text-[#16322B] text-[11px] font-black ml-1"
+            >
+              <Undo2 className="h-3 w-3" />
+              {toast.undoLabel || 'Undo'}
+            </button>
+          )}
         </div>
       )}
 
@@ -1881,7 +2230,7 @@ function RoamlyMain() {
         onSyncLive={() => syncLiveData(false)}
       />
 
-      {/* GOOGLE ACCOUNT & LIVE CLOUD SYNC MODAL */}
+      {/* COMPLETE AUTH & CLOUD TRIP MANAGER MODAL */}
       <AccountAndSyncModal
         open={accountModalOpen}
         onClose={() => setAccountModalOpen(false)}
@@ -1892,11 +2241,19 @@ function RoamlyMain() {
         authBusy={authBusy}
         syncStatus={syncStatus}
         onSignInGoogle={handleSignInGoogle}
-        onSignOut={handleSignOutGoogle}
+        onSignInEmail={handleSignInEmail}
+        onSignUpEmail={handleSignUpEmail}
+        onResetPassword={handleResetPassword}
+        onSignOut={handleSignOut}
         onCreateCloudTrip={handleCreateCloudTrip}
         onJoinCloudTrip={handleJoinCloudTrip}
         onSwitchCloudTrip={handleJoinCloudTrip}
         onLeaveCloudTrip={handleLeaveCloudTrip}
+        onRenameCloudTrip={handleRenameCloudTrip}
+        onDuplicateCloudTrip={handleDuplicateCloudTrip}
+        onDeleteCloudTrip={handleDeleteCloudTrip}
+        onStartCleanSlate={handleStartCleanSlate}
+        onLoadScotlandDemo={handleLoadScotlandDemo}
       />
 
       {/* TRIP HEALTH DIAGNOSTICS CHECKLIST MODAL */}
@@ -2050,10 +2407,7 @@ function RoamlyMain() {
             return false;
           }
         }}
-        onResetTrip={() => {
-          setState(createInitialState());
-          showToast('Reset to default Scotland Highlands & Skye trip');
-        }}
+        onResetTrip={handleStartCleanSlate}
       />
 
       <CheckoutQueueModal
@@ -2092,22 +2446,29 @@ function RoamlyMain() {
         state={state}
         selectedDayId={selectedDayId}
         onAddVenueStop={(dayId, venue, startTime) => {
-          updateDayStops(dayId, (stops) => [
-            ...stops,
-            {
-              id: `s_${venue.id}_${Date.now()}`,
-              venueId: venue.id,
-              startTime,
-              durationMins: venue.durationMins,
-            },
-          ]);
+          const day = state.days.find((d) => d.id === dayId);
+          updateDayStops(
+            dayId,
+            (stops) => [
+              ...stops,
+              {
+                id: `s_${venue.id}_${Date.now()}`,
+                venueId: venue.id,
+                startTime,
+                durationMins: venue.durationMins,
+              },
+            ],
+            `added "${venue.name}" to Day ${day?.dayNum || ''}`
+          );
           showToast(`Added ${venue.name} at ${formatTime12(startTime)}`);
         }}
         onAddCustomStop={(dayId, custom) => {
-          updateDayStops(dayId, (stops) => [
-            ...stops,
-            { id: `s_custom_${Date.now()}`, ...custom },
-          ]);
+          const day = state.days.find((d) => d.id === dayId);
+          updateDayStops(
+            dayId,
+            (stops) => [...stops, { id: `s_custom_${Date.now()}`, ...custom }],
+            `added custom stop "${custom.title}" to Day ${day?.dayNum || ''}`
+          );
           showToast(`Added "${custom.title}" to Day timeline`);
         }}
       />
@@ -2117,8 +2478,10 @@ function RoamlyMain() {
         state={state}
         onClose={() => setSplitModal(null)}
         onSave={(dayId, stopId, parallelTrack) => {
-          updateDayStops(dayId, (stops) =>
-            stops.map((s) => (s.id === stopId ? { ...s, parallelTrack } : s))
+          updateDayStops(
+            dayId,
+            (stops) => stops.map((s) => (s.id === stopId ? { ...s, parallelTrack } : s)),
+            'updated a Divide & Conquer parallel track'
           );
           showToast('Saved Divide & Conquer parallel track!');
         }}

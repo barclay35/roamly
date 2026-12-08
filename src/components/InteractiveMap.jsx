@@ -1,6 +1,6 @@
 // ============================================================================
-// Roamly v35.2 — Real Zoomable Street / Topo / Satellite Map (Leaflet +
-// OpenStreetMap, Zero API Keys, Zero npm install) + Offline SVG Fallback
+// Roamly v35.5 — Real Zoomable Street / Topo / Satellite Map (Leaflet +
+// OpenStreetMap, Zero API Keys) + Custom Stop Area Pins + Offline SVG Fallback
 // File: src/components/InteractiveMap.jsx
 // ============================================================================
 
@@ -51,19 +51,14 @@ const TILE_LAYERS = {
   },
 };
 
-// Lightweight one-time dynamic Leaflet loader (no npm install or index.html edit needed!)
 let leafletPromise = null;
 const loadLeaflet = () => {
-  if (typeof window === 'undefined')
-    return Promise.reject(new Error('No window'));
+  if (typeof window === 'undefined') return Promise.reject(new Error('No window'));
   if (window.L) return Promise.resolve(window.L);
   if (leafletPromise) return leafletPromise;
 
   leafletPromise = new Promise((resolve, reject) => {
-    const timeout = setTimeout(
-      () => reject(new Error('Leaflet load timeout')),
-      6500
-    );
+    const timeout = setTimeout(() => reject(new Error('Leaflet load timeout')), 6500);
 
     if (!document.getElementById('rp-leaflet-css')) {
       const link = document.createElement('link');
@@ -93,6 +88,14 @@ const loadLeaflet = () => {
 };
 
 const resolveStopCoord = (stop, day, state) => {
+  // v35.5: Honor custom Scotland neighborhood coordinates picked in Custom Stop modal
+  if (
+    stop.customCoords &&
+    typeof stop.customCoords.lat === 'number' &&
+    typeof stop.customCoords.lng === 'number'
+  ) {
+    return stop.customCoords;
+  }
   if (stop.venueId && LOCATION_COORDS[stop.venueId]) {
     return LOCATION_COORDS[stop.venueId];
   }
@@ -138,9 +141,7 @@ const projectPointsSvg = (points, width = 640, height = 310, pad = 44) => {
   return points.map((pt) => {
     let x = pad + ((pt.lng - minLng) / (maxLng - minLng)) * (width - pad * 2);
     let y =
-      height -
-      pad -
-      ((pt.lat - minLat) / (maxLat - minLat)) * (height - pad * 2);
+      height - pad - ((pt.lat - minLat) / (maxLat - minLat)) * (height - pad * 2);
 
     placed.forEach((prev) => {
       if (Math.hypot(x - prev.x, y - prev.y) < 22) {
@@ -175,7 +176,8 @@ export default function InteractiveMap({
   const tileLayerRef = useRef(null);
   const overlayGroupRef = useRef(null);
 
-  // Load Leaflet once on mount
+  const countrySuffix = state.countryContext ? `, ${state.countryContext}` : ', Scotland';
+
   useEffect(() => {
     if (leafletReady || mapEngine !== 'leaflet') return;
     let mounted = true;
@@ -215,7 +217,7 @@ export default function InteractiveMap({
           lat: coord.lat,
           lng: coord.lng,
           isMainRoute: true,
-          query: `${hotel?.name || cityName}, Scotland`,
+          query: `${hotel?.name || cityName}${countrySuffix}`,
         });
       });
 
@@ -224,7 +226,11 @@ export default function InteractiveMap({
         ps_eilean: { lat: 57.2739, lng: -5.5161 },
         ps_glencoe: { lat: 56.6688, lng: -4.9854 },
       };
+      const cityNamesSet = new Set(
+        (state.cities || []).map((c) => c.city || c.name)
+      );
       DRIVING_LEGS.forEach((leg) => {
+        if (!cityNamesSet.has(leg.fromCity) || !cityNamesSet.has(leg.toCity)) return;
         const featured = leg.pitStops[0];
         if (featured && pitCoords[featured.id]) {
           pts.push({
@@ -236,7 +242,7 @@ export default function InteractiveMap({
             lat: pitCoords[featured.id].lat,
             lng: pitCoords[featured.id].lng,
             isMainRoute: false,
-            query: `${featured.name}, Scotland`,
+            query: `${featured.name}${countrySuffix}`,
           });
         }
       });
@@ -254,13 +260,13 @@ export default function InteractiveMap({
         label: String(idx + 1),
         title,
         subtitle: `${formatTime12(stop.startTime)} · ${
-          venue?.neighborhood || day.city
+          venue?.neighborhood || stop.areaLabel || day.city
         }`,
         category: stop.anchor ? 'Anchor' : venue?.category || 'Sightseeing',
         lat: coord.lat,
         lng: coord.lng,
         isMainRoute: true,
-        query: `${title}, ${day.city}, Scotland`,
+        query: `${title}, ${day.city}${countrySuffix}`,
       };
     });
 
@@ -276,20 +282,15 @@ export default function InteractiveMap({
         lat: LOCATION_COORDS[hotel.id].lat,
         lng: LOCATION_COORDS[hotel.id].lng,
         isMainRoute: false,
-        query: `${hotel.name}, ${hotel.city}, Scotland`,
+        query: `${hotel.name}, ${hotel.city}${countrySuffix}`,
       });
     }
     return pts;
-  }, [mode, state, day]);
+  }, [mode, state, day, countrySuffix]);
 
   // Mount & clean up Leaflet map instance
   useEffect(() => {
-    if (
-      mapEngine !== 'leaflet' ||
-      !leafletReady ||
-      !containerRef.current ||
-      !window.L
-    ) {
+    if (mapEngine !== 'leaflet' || !leafletReady || !containerRef.current || !window.L) {
       return undefined;
     }
     const L = window.L;
@@ -315,7 +316,7 @@ export default function InteractiveMap({
     };
   }, [mapEngine, leafletReady]);
 
-  // Switch Leaflet Tile Layer (Streets / Topo / Satellite)
+  // Switch Leaflet Tile Layer
   useEffect(() => {
     if (!mapRef.current || !window.L || mapEngine !== 'leaflet') return;
     const L = window.L;
@@ -331,12 +332,7 @@ export default function InteractiveMap({
 
   // Render Leaflet Markers & Route Polyline
   useEffect(() => {
-    if (
-      !mapRef.current ||
-      !overlayGroupRef.current ||
-      !window.L ||
-      mapEngine !== 'leaflet'
-    ) {
+    if (!mapRef.current || !overlayGroupRef.current || !window.L || mapEngine !== 'leaflet') {
       return;
     }
     const L = window.L;
@@ -405,9 +401,7 @@ export default function InteractiveMap({
     const mainStops = rawPoints.filter((p) => p.isMainRoute);
     if (mainStops.length < 2) {
       const q = mainStops[0]?.query || 'Edinburgh, Scotland';
-      return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
-        q
-      )}`;
+      return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}`;
     }
     const origin = mainStops[0].query;
     const destination = mainStops[mainStops.length - 1].query;
@@ -426,19 +420,17 @@ export default function InteractiveMap({
 
   return (
     <div className="rounded-2xl bg-white border border-[#E7E1D6] overflow-hidden shadow-sm">
-      {/* Map Header & Layer Switcher */}
       <div className="px-4 py-2.5 bg-[#FAF8F4] border-b border-[#E7E1D6] flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <Compass className="h-4 w-4 text-[#C85A32]" />
           <span className="text-xs font-extrabold text-[#16322B]">
             {mode === 'route'
-              ? `Live Zoomable Route Map (${hubInfo.code} Loop + Pit-Stops)`
+              ? `Live Zoomable Route Map (${hubInfo.code} Loop)`
               : `Day ${day?.dayNum} Zoomable Pin Map — ${day?.city}`}
           </span>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
-          {/* Layer Controls */}
           {!leafletFailed && mapEngine === 'leaflet' && (
             <div className="inline-flex items-center gap-0.5 bg-white border border-[#E7E1D6] rounded-lg p-0.5">
               {Object.entries(TILE_LAYERS).map(([key, cfg]) => (
@@ -485,7 +477,6 @@ export default function InteractiveMap({
         </div>
       </div>
 
-      {/* REAL LEAFLET ZOOMABLE MAP CANVAS */}
       {mapEngine === 'leaflet' && (
         <div className="relative">
           <div
@@ -500,7 +491,6 @@ export default function InteractiveMap({
         </div>
       )}
 
-      {/* OFFLINE / CLASSIC SVG MAP FALLBACK */}
       {mapEngine === 'svg' && (
         <div className="relative bg-gradient-to-br from-[#EEF4F0] via-[#F5F7F2] to-[#E6EFEA]">
           <svg
@@ -510,12 +500,7 @@ export default function InteractiveMap({
             aria-label="Interactive travel pin map"
           >
             <defs>
-              <pattern
-                id="rpGrid"
-                width="40"
-                height="40"
-                patternUnits="userSpaceOnUse"
-              >
+              <pattern id="rpGrid" width="40" height="40" patternUnits="userSpaceOnUse">
                 <path
                   d="M 40 0 L 0 0 0 40"
                   fill="none"
@@ -602,9 +587,7 @@ export default function InteractiveMap({
                       fontWeight="700"
                       fill={isSelected ? '#FFFFFF' : '#16322B'}
                     >
-                      {pin.title.length > 18
-                        ? `${pin.title.slice(0, 17)}…`
-                        : pin.title}
+                      {pin.title.length > 18 ? `${pin.title.slice(0, 17)}…` : pin.title}
                     </text>
                   </g>
                 </g>
@@ -614,15 +597,13 @@ export default function InteractiveMap({
         </div>
       )}
 
-      {/* Selected Pin Detail Strip */}
       {focusedPin && (
         <div className="px-4 py-2.5 bg-white border-t border-[#E7E1D6] flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="flex items-center gap-2 min-w-0">
             <span
               className="h-6 w-6 rounded-full text-white text-[11px] font-extrabold flex items-center justify-center shrink-0"
               style={{
-                backgroundColor:
-                  CATEGORY_COLORS[focusedPin.category] || '#16322B',
+                backgroundColor: CATEGORY_COLORS[focusedPin.category] || '#16322B',
               }}
             >
               {focusedPin.label}

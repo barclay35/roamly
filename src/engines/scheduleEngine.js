@@ -1,7 +1,7 @@
 // ============================================================================
-// Roamly v35.4 — Scheduling, Transit Gaps, Guardrails, Domino, Rain,
-// AI Trip Loop & Daily Stop Route Optimizers, Accessible Swaps, 6-Add-On
-// Smart Discovery, Dynamic Packing & Research Q+A
+// Roamly v35.5 — Scheduling, Transit Gaps, Guardrails, Domino, Rain,
+// Custom-Stop Area Coords, AI Trip Loop & Daily Stop Route Optimizers,
+// Accessible Swaps, 6-Add-On Smart Discovery, Dynamic Packing & Research Q+A
 // File: src/engines/scheduleEngine.js
 // ============================================================================
 
@@ -89,12 +89,26 @@ export const findAccessibleAlternative = (day, currentVenueId) => {
 
 /**
  * Resolves coordinates and a Google Maps query for any itinerary stop.
+ * v35.5: Honors `stop.customCoords` picked in the Custom Stop modal & `state.countryContext`.
  */
 export const getStopLocationMeta = (stop, day, state) => {
+  const countrySuffix = state?.countryContext ? `, ${state.countryContext}` : ', Scotland';
+
+  if (
+    stop.customCoords &&
+    typeof stop.customCoords.lat === 'number' &&
+    typeof stop.customCoords.lng === 'number'
+  ) {
+    return {
+      query: `${stop.title || day.city}, ${stop.areaLabel || day.city}${countrySuffix}`,
+      coords: stop.customCoords,
+    };
+  }
+
   if (stop.venueId && VENUES_BY_ID[stop.venueId]) {
     const v = VENUES_BY_ID[stop.venueId];
     return {
-      query: `${v.name}, ${v.city}, Scotland`,
+      query: `${v.name}, ${v.city}${countrySuffix}`,
       coords: LOCATION_COORDS[v.id] || LOCATION_COORDS[v.city] || LOCATION_COORDS.Edinburgh,
     };
   }
@@ -127,7 +141,7 @@ export const getStopLocationMeta = (stop, day, state) => {
     };
   }
   return {
-    query: `${stop.title || day.city}, ${day.city}, Scotland`,
+    query: `${stop.title || day.city}, ${day.city}${countrySuffix}`,
     coords: LOCATION_COORDS[day.city] || LOCATION_COORDS.Edinburgh,
   };
 };
@@ -212,8 +226,7 @@ export const computeInterStopTransit = (stopA, stopB, day, state) => {
 };
 
 // ============================================================================
-// NEW v35.4: AI ROUTE OPTIMIZER #1 — MULTI-CITY TRIP LOOP OPTIMIZER
-// Finds the shortest geographic loop from Arrival Hub -> Cities -> Departure Hub
+// AI ROUTE OPTIMIZER #1 — MULTI-CITY TRIP LOOP OPTIMIZER
 // ============================================================================
 const getCityCoord = (cityObj) => {
   const key = cityObj?.city || cityObj?.name;
@@ -230,7 +243,7 @@ const computeTripLoopMiles = (overnightCities, startCoord, endCoord) => {
   let prev = startCoord;
   overnightCities.forEach((c) => {
     const pt = getCityCoord(c);
-    total += haversineMiles(prev, pt) * 1.28; // realistic Highland road factor
+    total += haversineMiles(prev, pt) * 1.28;
     prev = pt;
   });
   total += haversineMiles(prev, endCoord) * 1.28;
@@ -272,7 +285,6 @@ export const optimizeTripRouteOrder = (state) => {
     };
   }
 
-  // Keep Day-1 arrival city anchored first if it matches the arrival hub city
   const arrHub = TRANSPORT_HUBS.find((h) => h.id === state.arrivalHub?.hubId);
   const firstMatchesArrival =
     arrHub &&
@@ -284,7 +296,6 @@ export const optimizeTripRouteOrder = (state) => {
 
   const evalPool = (fixedPrefix, freeCities) => {
     if (freeCities.length <= 7) {
-      // Exact shortest-path search across all permutations
       const perms = buildPermutations(freeCities);
       perms.forEach((p) => {
         const candidate = [...fixedPrefix, ...p];
@@ -295,7 +306,6 @@ export const optimizeTripRouteOrder = (state) => {
         }
       });
     } else {
-      // Nearest-neighbor fallback for very large trips
       const remaining = [...freeCities];
       const built = [...fixedPrefix];
       let curCoord = built.length
@@ -332,7 +342,6 @@ export const optimizeTripRouteOrder = (state) => {
   const nextCities = [...bestOrder, ...finales];
   const orderChanged = nextCities.some((c, i) => c.id !== allCities[i]?.id);
 
-  // Reorder days to match the optimized city sequence & recalibrate dates
   const orderedDays = [];
   nextCities.forEach((c) => {
     (state.days || []).forEach((d) => {
@@ -365,9 +374,7 @@ export const optimizeTripRouteOrder = (state) => {
 };
 
 // ============================================================================
-// NEW v35.4: AI ROUTE OPTIMIZER #2 — DAILY ITINERARY STOP OPTIMIZER
-// Eliminates spatial backtracking, fixes opening-hour conflicts & tight transit
-// gaps while protecting Anchors (Arrival/Departure/Nap/Rest) & Evening Dinners
+// AI ROUTE OPTIMIZER #2 — DAILY ITINERARY STOP OPTIMIZER
 // ============================================================================
 const measureDayRouteMetrics = (stops, day, state) => {
   const active = sortByStartMins((stops || []).filter((s) => !s.skipped));
@@ -405,7 +412,6 @@ export const optimizeDayRoute = (day, state) => {
   const skippedStops = originalStops.filter((s) => s.skipped);
   const activeStops = originalStops.filter((s) => !s.skipped);
 
-  // Separate fixed blocks (anchors + evening dinners >= 5:30 PM) from flexible daytime stops
   const isEveningDinner = (s) => {
     const v = s.venueId ? VENUES_BY_ID[s.venueId] : null;
     return !s.anchor && v?.category === 'Dining' && toMins(s.startTime) >= 17 * 60 + 30;
@@ -428,7 +434,6 @@ export const optimizeDayRoute = (day, state) => {
     };
   }
 
-  // Starting origin: Day's base hotel (or first morning anchor if present)
   const cityObj = (state.cities || []).find((c) => c.id === day.cityId);
   const baseHotel = HOTELS_BY_ID[cityObj?.hotelId];
   let startOriginCoord =
@@ -443,12 +448,10 @@ export const optimizeDayRoute = (day, state) => {
     startOriginCoord = getStopLocationMeta(morningAnchor, day, state).coords;
   }
 
-  // Nearest-neighbor geographic ordering (plus lunch preference near midday)
   const pool = [...flexStops];
   const orderedFlex = [];
   let curCoord = startOriginCoord;
 
-  // Pick optimal spatial route (exact permutation if <= 6 flex stops for mathematically shortest path!)
   const calcFlexPathMiles = (seq) => {
     let dist = 0;
     let prev = startOriginCoord;
@@ -457,7 +460,6 @@ export const optimizeDayRoute = (day, state) => {
       dist += haversineMiles(prev, pt);
       prev = pt;
     });
-    // Factor distance to evening dinner or departure anchor if present
     const endFixed = fixedStops[fixedStops.length - 1];
     if (endFixed) {
       dist += haversineMiles(prev, getStopLocationMeta(endFixed, day, state).coords) * 0.5;
@@ -470,7 +472,6 @@ export const optimizeDayRoute = (day, state) => {
     let bestDist = Infinity;
     const perms = buildPermutations(pool);
     perms.forEach((seq) => {
-      // Gently discourage scheduling Lunch dining as the very first stop if non-dining exists
       const firstVenue = seq[0]?.venueId ? VENUES_BY_ID[seq[0].venueId] : null;
       const lunchPenalty =
         seq.length >= 2 &&
@@ -503,11 +504,9 @@ export const optimizeDayRoute = (day, state) => {
     }
   }
 
-  // Assign realistic, conflict-free start times respecting fixed anchors, opening hours & transit
   const earliestFlexOrig = Math.min(...flexStops.map((s) => toMins(s.startTime)));
   let cursor = Math.max(9 * 60, Math.min(10 * 60 + 30, earliestFlexOrig));
 
-  // If there's an arrival/luggage anchor early, start right after it
   const earlyAnchors = fixedStops.filter(
     (s) => s.anchor === 'arrival' || s.anchor === 'luggage'
   );
@@ -520,7 +519,11 @@ export const optimizeDayRoute = (day, state) => {
   }
 
   const blockingFixed = fixedStops.filter(
-    (s) => s.anchor === 'nap' || s.anchor === 'rest' || s.anchor === 'checkin' || s.anchor === 'departure'
+    (s) =>
+      s.anchor === 'nap' ||
+      s.anchor === 'rest' ||
+      s.anchor === 'checkin' ||
+      s.anchor === 'departure'
   );
 
   const scheduledFlex = [];
@@ -530,7 +533,6 @@ export const optimizeDayRoute = (day, state) => {
     const venue = stop.venueId ? VENUES_BY_ID[stop.venueId] : null;
     const dur = stop.durationMins || venue?.durationMins || 75;
 
-    // Add realistic inter-stop transit buffer from previous placed stop
     if (prevPlaced) {
       const tr = computeInterStopTransit(
         { ...prevPlaced, startTime: prevPlaced.startTime },
@@ -544,15 +546,12 @@ export const optimizeDayRoute = (day, state) => {
       }
     }
 
-    // Respect venue opening hours
     if (typeof venue?.openMins === 'number' && cursor < venue.openMins) {
       cursor = venue.openMins;
     }
 
-    // Round up neatly to nearest 5 minutes
     cursor = Math.ceil(cursor / 5) * 5;
 
-    // Step cleanly around any pinned Nap, Rest, or Check-In window
     for (let pass = 0; pass < 3; pass += 1) {
       const collision = blockingFixed.find((blk) => {
         if (blk.anchor === 'departure') return false;
@@ -570,7 +569,6 @@ export const optimizeDayRoute = (day, state) => {
       }
     }
 
-    // Cap before departure check-in if on departure day
     const depAnchor = blockingFixed.find((b) => b.anchor === 'departure');
     if (depAnchor) {
       const depStart = toMins(depAnchor.startTime);
@@ -858,7 +856,7 @@ export const buildDaySuggestions = (day, travelers, careAddOns = {}) => {
       reasons.push('Drone-Permitted (UK CAA)');
     }
 
-    let suggestedTime = gaps[0]?.start || '15:30';
+    let suggestedTime = gaps[0]?.start || (sorted.length === 0 ? '10:00' : '15:30');
     if (v.category === 'Dining' && !hasLunch) {
       suggestedTime = '12:30';
       score += 10;
@@ -947,7 +945,7 @@ export const buildSmartPackingAndCountdown = (state) => {
         id: 'pk_rainjacket',
         cat: 'Weather & Trail',
         label: 'Packable waterproof shell jackets (hooded)',
-        reason: 'Rain forecast on Day 2 & 4',
+        reason: 'Rain forecast on Scotland days',
       },
       {
         id: 'pk_umbrella',
@@ -978,7 +976,7 @@ export const buildSmartPackingAndCountdown = (state) => {
       id: 'pk_dining',
       cat: 'Apparel',
       label: 'Smart-casual evening outfits & closed-toe shoes',
-      reason: 'The Witchery & The Three Chimneys',
+      reason: 'Upscale Scottish dining',
     });
   }
 

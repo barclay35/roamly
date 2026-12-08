@@ -1,7 +1,7 @@
 // ============================================================================
-// Roamly v35.3 — Clean, Vote-Free Group Tab
-// Traveler Profiles, Passport 6-Month Guard, KTN/ETA, 6-Accessory Plug-In Care
-// Dock & Live Signed-In Google Collaborators / Cloud Sync Hub
+// Roamly v35.5 — Collaborative Group Tab
+// Links Signed-In Google/Email Accounts to Traveler Profiles (with Avatars),
+// Passport 6-Month Guard, 6-Accessory Plug-In Care Dock & Live Activity Feed
 // File: src/tabs/GroupTab.jsx
 // ============================================================================
 
@@ -31,8 +31,10 @@ import {
   CloudUpload,
   LogIn,
   Link2,
-  Copy,
   Check,
+  UserCheck,
+  UserPlus,
+  History,
 } from 'lucide-react';
 import { formatTime12, formatDateShort } from '../utils/formatters';
 import { INFANT_PRESETS, MOBILITY_PRESETS } from '../data/catalog';
@@ -54,6 +56,16 @@ const ALLERGY_OPTIONS = [
 
 const SEAT_PREFS = ['Window', 'Aisle', 'Middle', 'Extra Legroom', 'Bulkhead / Bassinet'];
 const ETA_STATUSES = ['Approved', 'Pending', 'Not Applied'];
+
+const formatActivityTime = (iso) => {
+  try {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  } catch (_err) {
+    return '';
+  }
+};
 
 export default function GroupTab({
   state,
@@ -116,6 +128,10 @@ export default function GroupTab({
   };
 
   const collaborators = cloudMeta?.collaborators || [];
+  const activityLog = (state.activityLog || []).slice(0, 12);
+  const userLinkedToTraveler = Boolean(
+    cloudUser && (state.travelers || []).some((t) => t.uid === cloudUser.uid)
+  );
 
   const handleCopyInvite = () => {
     if (!activeCloudTripId) return;
@@ -135,11 +151,11 @@ export default function GroupTab({
         <div>
           <h3 className="text-base font-extrabold text-[#16322B] flex items-center gap-2">
             <Users className="h-4 w-4 text-[#C85A32]" />
-            <span>Traveler Profiles, Passports & Group Preferences</span>
+            <span>Traveler Profiles, Linked Accounts & Group Preferences</span>
           </h3>
           <p className="text-xs text-[#6B726E] mt-0.5">
-            Track 6-month passport validity, Global Entry / KTN, UK ETA status, and quiz profiles
-            that power your itinerary & dining picks.
+            Link signed-in accounts to traveler profiles for real avatars on splits, track 6-month
+            passport validity, and customize quiz preferences.
           </p>
         </div>
 
@@ -163,12 +179,34 @@ export default function GroupTab({
         </div>
       </div>
 
-      {/* 2. TRAVELER PROFILE CARDS + PASSPORT 6-MONTH VALIDITY GUARD */}
+      {/* Prompt to link signed-in account to a Traveler card */}
+      {cloudUser && !userLinkedToTraveler && (
+        <div className="rounded-2xl bg-emerald-50 border border-emerald-300 p-3.5 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 text-xs text-emerald-950">
+            <UserCheck className="h-4 w-4 text-emerald-700 shrink-0" />
+            <span>
+              Signed in as <strong>{cloudUser.displayName}</strong> — click{' '}
+              <strong>Link Me</strong> on your card below or add yourself to the traveler roster.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => actions.addSignedInUserAsTraveler?.()}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-extrabold shrink-0"
+          >
+            <UserPlus className="h-3.5 w-3.5" />
+            + Add Me as Traveler
+          </button>
+        </div>
+      )}
+
+      {/* 2. TRAVELER PROFILE CARDS + LINKED ACCOUNT BADGES + PASSPORT GUARD */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {state.travelers.map((t) => {
           const passCheck = checkPassportValidity(t.passportExpiry, state.startDate);
           const isEditingDocs = editingDocsId === t.id;
           const etaStatus = t.etaStatus || 'Not Applied';
+          const isMyLinkedCard = Boolean(cloudUser && t.uid === cloudUser.uid);
 
           const passToneCls =
             passCheck.status === 'expired'
@@ -182,22 +220,56 @@ export default function GroupTab({
           return (
             <div
               key={t.id}
-              className="rounded-2xl bg-white border border-[#E7E1D6] p-4 shadow-sm space-y-3"
+              className={`rounded-2xl bg-white border p-4 shadow-sm space-y-3 ${
+                isMyLinkedCard ? 'border-emerald-400 ring-1 ring-emerald-200' : 'border-[#E7E1D6]'
+              }`}
             >
               <div className="flex items-start justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <span className="h-8 w-8 rounded-full bg-[#16322B] text-white text-xs font-extrabold flex items-center justify-center">
-                    {t.name.slice(0, 2).toUpperCase()}
-                  </span>
-                  <div>
-                    <h4 className="text-sm font-extrabold text-[#16322B]">{t.name}</h4>
-                    <div className="text-[11px] font-semibold text-[#6B726E]">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  {t.photoURL ? (
+                    <img
+                      src={t.photoURL}
+                      alt={t.name}
+                      className="h-9 w-9 rounded-full border-2 border-[#16322B] object-cover shrink-0"
+                    />
+                  ) : (
+                    <span className="h-9 w-9 rounded-full bg-[#16322B] text-white text-xs font-extrabold flex items-center justify-center shrink-0">
+                      {(t.name || 'TR').slice(0, 2).toUpperCase()}
+                    </span>
+                  )}
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <h4 className="text-sm font-extrabold text-[#16322B] truncate">{t.name}</h4>
+                      {t.uid && (
+                        <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-900 text-[9px] font-extrabold">
+                          <Check className="h-2.5 w-2.5" />
+                          {isMyLinkedCard ? 'You' : 'Linked'}
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-[11px] font-semibold text-[#6B726E] truncate">
                       {t.role} · {t.pace} Pace · {t.rhythm} · {t.budgetTier}
                     </div>
+                    {t.email && (
+                      <div className="text-[10px] font-medium text-emerald-800 truncate">
+                        {t.email}
+                      </div>
+                    )}
                   </div>
                 </div>
 
-                <div className="flex items-center gap-1">
+                <div className="flex items-center gap-1 shrink-0">
+                  {cloudUser && !t.uid && !userLinkedToTraveler && (
+                    <button
+                      type="button"
+                      onClick={() => actions.linkAccountToTraveler?.(t.id)}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-50 border border-emerald-300 text-emerald-900 text-[10px] font-extrabold hover:bg-emerald-100"
+                      title="Link your signed-in account & avatar to this traveler"
+                    >
+                      <UserCheck className="h-3 w-3" />
+                      Link Me
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => actions.openQuizModal(t)}
@@ -1215,99 +1287,135 @@ export default function GroupTab({
         </div>
       </div>
 
-      {/* 4. SIGNED-IN COLLABORATORS & LIVE CLOUD SYNC HUB (Replaces Voting Board!) */}
-      <div className="rounded-2xl bg-white border border-[#E7E1D6] p-4 sm:p-5 shadow-sm space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h3 className="text-base font-extrabold text-[#16322B] flex items-center gap-2">
-              <Cloud className="h-4 w-4 text-[#C85A32]" />
-              <span>Signed-In Collaborators & Live Cloud Sync</span>
-            </h3>
-            <p className="text-xs text-[#6B726E] mt-0.5">
-              Connect your Google account so fellow travelers can join this trip with their own
-              sign-in and co-edit live in real time.
-            </p>
-          </div>
+      {/* 4. SIGNED-IN COLLABORATORS & LIVE TRIP ACTIVITY FEED */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        {/* Left: Collaborators & Cloud Sync */}
+        <div className="lg:col-span-7 rounded-2xl bg-white border border-[#E7E1D6] p-4 sm:p-5 shadow-sm space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-base font-extrabold text-[#16322B] flex items-center gap-2">
+                <Cloud className="h-4 w-4 text-[#C85A32]" />
+                <span>Signed-In Collaborators & Cloud Sync</span>
+              </h3>
+              <p className="text-xs text-[#6B726E] mt-0.5">
+                Each traveler signs in with Google or Email/Password to co-edit live.
+              </p>
+            </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            {activeCloudTripId && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {activeCloudTripId && (
+                <button
+                  type="button"
+                  onClick={handleCopyInvite}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-amber-50 border border-amber-300 hover:bg-amber-100 text-amber-950 text-xs font-extrabold"
+                >
+                  {copiedInvite ? (
+                    <>
+                      <Check className="h-3.5 w-3.5 text-emerald-700" /> Copied!
+                    </>
+                  ) : (
+                    <>
+                      <Link2 className="h-3.5 w-3.5 text-[#C85A32]" /> {activeCloudTripId}
+                    </>
+                  )}
+                </button>
+              )}
               <button
                 type="button"
-                onClick={handleCopyInvite}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-50 border border-amber-300 hover:bg-amber-100 text-amber-950 text-xs font-extrabold"
+                onClick={() => actions.openAccountModal?.()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#16322B] hover:bg-[#1E443B] text-white text-xs font-extrabold shadow-sm"
               >
-                {copiedInvite ? (
+                {cloudUser ? (
                   <>
-                    <Check className="h-3.5 w-3.5 text-emerald-700" /> Invite Link Copied!
+                    <CloudUpload className="h-3.5 w-3.5 text-amber-300" />
+                    {activeCloudTripId ? 'Manage Cloud' : 'Save to Cloud'}
                   </>
                 ) : (
                   <>
-                    <Link2 className="h-3.5 w-3.5 text-[#C85A32]" /> Copy Invite ({activeCloudTripId})
+                    <LogIn className="h-3.5 w-3.5 text-amber-300" />
+                    Sign In
                   </>
                 )}
               </button>
-            )}
-            <button
-              type="button"
-              onClick={() => actions.openAccountModal?.()}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#16322B] hover:bg-[#1E443B] text-white text-xs font-extrabold shadow-sm"
-            >
-              {cloudUser ? (
-                <>
-                  <CloudUpload className="h-3.5 w-3.5 text-amber-300" />
-                  {activeCloudTripId ? 'Manage Cloud Trip' : 'Save Trip to Cloud'}
-                </>
-              ) : (
-                <>
-                  <LogIn className="h-3.5 w-3.5 text-amber-300" />
-                  Sign In with Google
-                </>
-              )}
-            </button>
+            </div>
           </div>
+
+          {activeCloudTripId && collaborators.length > 0 ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+              {collaborators.map((col) => (
+                <div
+                  key={col.uid}
+                  className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-3 flex items-center justify-between gap-2"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    {col.photoURL ? (
+                      <img
+                        src={col.photoURL}
+                        alt={col.displayName}
+                        className="h-8 w-8 rounded-full border border-[#16322B] object-cover shrink-0"
+                      />
+                    ) : (
+                      <span className="h-8 w-8 rounded-full bg-[#16322B] text-white text-[11px] font-extrabold flex items-center justify-center shrink-0">
+                        {(col.displayName || 'RT').slice(0, 2).toUpperCase()}
+                      </span>
+                    )}
+                    <div className="min-w-0">
+                      <div className="text-xs font-extrabold text-[#16322B] truncate">
+                        {col.displayName}
+                      </div>
+                      <div className="text-[10px] text-[#6B726E] truncate">{col.email}</div>
+                    </div>
+                  </div>
+                  <span className="shrink-0 px-2 py-0.5 rounded-full bg-white border border-emerald-300 text-[10px] font-extrabold text-emerald-900">
+                    {col.role}
+                  </span>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="rounded-xl bg-[#FAF8F4] border border-[#E7E1D6] p-3.5 text-xs text-[#6B726E]">
+              {cloudUser
+                ? `Signed in as ${cloudUser.displayName} (${cloudUser.email}) — click "Save to Cloud" to generate a live invite code for your group.`
+                : 'Currently saving locally in this browser. Sign in with Google or Email/Password to unlock live multi-traveler co-editing.'}
+            </div>
+          )}
         </div>
 
-        {activeCloudTripId && collaborators.length > 0 ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 pt-1">
-            {collaborators.map((col) => (
-              <div
-                key={col.uid}
-                className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-3 flex items-center justify-between gap-2"
-              >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  {col.photoURL ? (
-                    <img
-                      src={col.photoURL}
-                      alt={col.displayName}
-                      className="h-8 w-8 rounded-full border border-[#16322B] object-cover shrink-0"
-                    />
-                  ) : (
-                    <span className="h-8 w-8 rounded-full bg-[#16322B] text-white text-[11px] font-extrabold flex items-center justify-center shrink-0">
-                      {(col.displayName || 'RT').slice(0, 2).toUpperCase()}
-                    </span>
-                  )}
+        {/* Right: Live Collaborative Activity Feed */}
+        <div className="lg:col-span-5 rounded-2xl bg-white border border-[#E7E1D6] p-4 sm:p-5 shadow-sm space-y-3">
+          <div>
+            <h3 className="text-base font-extrabold text-[#16322B] flex items-center gap-2">
+              <History className="h-4 w-4 text-[#C85A32]" />
+              <span>Trip Activity Feed</span>
+            </h3>
+            <p className="text-xs text-[#6B726E] mt-0.5">
+              Recent itinerary, hotel, route & budget edits across your group.
+            </p>
+          </div>
+
+          {activityLog.length === 0 ? (
+            <div className="rounded-xl bg-[#FAF8F4] border border-[#E7E1D6] p-3 text-xs text-[#6B726E]">
+              Edits made by you and your collaborators will appear here live.
+            </div>
+          ) : (
+            <div className="space-y-1.5 max-h-52 overflow-y-auto pr-1">
+              {activityLog.map((entry) => (
+                <div
+                  key={entry.id}
+                  className="rounded-xl bg-[#FAF8F4]/80 border border-[#E7E1D6] px-3 py-2 text-xs flex items-start justify-between gap-2"
+                >
                   <div className="min-w-0">
-                    <div className="text-xs font-extrabold text-[#16322B] truncate">
-                      {col.displayName}
-                    </div>
-                    <div className="text-[10px] text-[#6B726E] truncate">{col.email}</div>
+                    <span className="font-extrabold text-[#16322B]">{entry.by}</span>{' '}
+                    <span className="text-[#6B726E]">{entry.text}</span>
                   </div>
+                  <span className="shrink-0 text-[10px] font-bold text-[#6B726E]">
+                    {formatActivityTime(entry.at)}
+                  </span>
                 </div>
-                <span className="shrink-0 px-2 py-0.5 rounded-full bg-white border border-emerald-300 text-[10px] font-extrabold text-emerald-900">
-                  {col.role}
-                </span>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <div className="rounded-xl bg-[#FAF8F4] border border-[#E7E1D6] p-3.5 flex flex-wrap items-center justify-between gap-2 text-xs text-[#6B726E]">
-            <span>
-              {cloudUser
-                ? `Signed in as ${cloudUser.displayName} (${cloudUser.email}) — click "Save Trip to Cloud" to generate a live invite code for your group.`
-                : 'Currently saving locally in this browser. Sign in with Google to unlock live multi-traveler co-editing.'}
-            </span>
-          </div>
-        )}
+              ))}
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

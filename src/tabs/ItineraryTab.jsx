@@ -1,11 +1,12 @@
 // ============================================================================
-// Roamly v35.4 — Itinerary Tab (AI Day Route Optimizer + Vote-Free)
-// 1-Click AI Optimize Day (Shortest Spatial Path + Conflict-Free Timing + Undo),
-// Quiet Mode, Live Open-Meteo Sync, Live "Right Now" Companion & Zoomable Map
+// Roamly v35.5 — Polished Itinerary Tab
+// Fixes Double Domino Stack in Live Mode, Two-Tier Command Strip, Remembered
+// Quiet Mode, Smooth Scroll-to-Card from Map Pins, Inline Duration/Cost/Note
+// Editing, Clean-Slate Empty Day Onboarding & Dynamic Destination Directions
 // File: src/tabs/ItineraryTab.jsx
 // ============================================================================
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   Zap,
   Sunrise,
@@ -79,6 +80,8 @@ import { computeDaylightInfo, computeDayEnergy } from '../engines/daylightEnergy
 import { WeatherIcon } from '../components/UiPrimitives';
 import InteractiveMap from '../components/InteractiveMap';
 
+const QUIET_MODE_KEY = 'roamly_quiet_mode';
+
 const STATUS_META = {
   booked: { label: 'Booked ✓', cls: 'bg-emerald-100 text-emerald-900 border-emerald-300' },
   needs_res: { label: 'Needs Res', cls: 'bg-amber-100 text-amber-950 border-amber-300' },
@@ -97,7 +100,24 @@ export default function ItineraryTab({
 }) {
   const [activeDrawer, setActiveDrawer] = useState(null);
   const [showDayMap, setShowDayMap] = useState(false);
-  const [quietMode, setQuietMode] = useState(false);
+  const [quietMode, setQuietMode] = useState(() => {
+    try {
+      const saved = localStorage.getItem(QUIET_MODE_KEY);
+      if (saved !== null) return saved === 'true';
+    } catch (_err) {
+      // ignore restricted storage
+    }
+    return false;
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(QUIET_MODE_KEY, String(quietMode));
+    } catch (_err) {
+      // ignore
+    }
+  }, [quietMode]);
+
   const [focusedPinStopId, setFocusedPinStopId] = useState(null);
   const [nowStopIdx, setNowStopIdx] = useState(0);
   const [expandedStopId, setExpandedStopId] = useState(null);
@@ -107,12 +127,38 @@ export default function ItineraryTab({
   const [dragOverStopId, setDragOverStopId] = useState(null);
   const [dragOverDayId, setDragOverDayId] = useState(null);
 
+  const stopCardRefs = useRef({});
+
+  const scrollToStopCard = (stopId) => {
+    setFocusedPinStopId(stopId);
+    const el = stopCardRefs.current[stopId];
+    if (el && typeof el.scrollIntoView === 'function') {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+    setTimeout(
+      () => setFocusedPinStopId((cur) => (cur === stopId ? null : cur)),
+      2800
+    );
+  };
+
+  // Smooth scroll when highlighted from Cmd+K or Trip Health Modal
+  useEffect(() => {
+    if (highlightedStopId && stopCardRefs.current[highlightedStopId]) {
+      stopCardRefs.current[highlightedStopId].scrollIntoView({
+        behavior: 'smooth',
+        block: 'center',
+      });
+    }
+  }, [highlightedStopId]);
+
   const care = state.careAddOns || {};
   const infantOn = Boolean(care.infant?.enabled);
   const mobilityOn = Boolean(care.mobility?.enabled);
   const petOn = Boolean(care.pet?.enabled);
   const dietaryOn = Boolean(care.dietary?.enabled);
   const photoOn = Boolean(care.photo?.enabled);
+
+  const countrySuffix = state.countryContext ? `, ${state.countryContext}` : '';
 
   const day = useMemo(
     () => state.days.find((d) => d.id === selectedDayId) || state.days[0],
@@ -147,6 +193,9 @@ export default function ItineraryTab({
   const dayBanner =
     actions.dayRouteBanner?.dayId === day.id ? actions.dayRouteBanner : null;
   const hasDayUndo = actions.dayRouteUndo?.dayId === day.id;
+  const hasDominoCollision = Boolean(
+    actions.dominoAlert && actions.dominoAlert.dayId === day.id
+  );
 
   const toggleDrawer = (key) =>
     setActiveDrawer((cur) => (cur === key ? null : key));
@@ -249,7 +298,7 @@ export default function ItineraryTab({
         })}
       </div>
 
-      {/* 2. LIVE "RIGHT NOW" COMPANION VIEW */}
+      {/* 2. LIVE "RIGHT NOW" COMPANION VIEW (No Longer Duplicates the Orange Domino Drawer!) */}
       {liveMode && currentLiveStop && (
         <div className="rounded-2xl bg-gradient-to-br from-[#16322B] via-[#1C4037] to-[#284E43] text-white p-4 sm:p-5 shadow-lg space-y-4 border border-emerald-700/40">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -260,6 +309,15 @@ export default function ItineraryTab({
               </span>
             </div>
             <div className="flex items-center gap-1.5">
+              {actions.dominoUndo?.dayId === day.id && (
+                <button
+                  type="button"
+                  onClick={actions.undoDomino}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-[11px] font-extrabold text-amber-200"
+                >
+                  <Undo2 className="h-3 w-3" /> Undo Shift
+                </button>
+              )}
               <button
                 type="button"
                 disabled={safeNowIdx <= 0}
@@ -323,7 +381,7 @@ export default function ItineraryTab({
                   <div className="flex flex-wrap items-center gap-2 pt-1">
                     <a
                       href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
-                        `${curTitle}, ${day.city}, Scotland`
+                        `${curTitle}, ${day.city}${countrySuffix}`
                       )}`}
                       target="_blank"
                       rel="noreferrer"
@@ -368,13 +426,22 @@ export default function ItineraryTab({
                   </div>
 
                   <div className="grid grid-cols-2 gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => actions.applyDominoShift(day.id, safeNowIdx, 15)}
-                      className="inline-flex items-center justify-center gap-1 px-2.5 py-2 rounded-xl bg-[#C85A32] hover:bg-[#B24C27] text-white text-[11px] font-extrabold"
-                    >
-                      <FastForward className="h-3.5 w-3.5" /> +15m Late
-                    </button>
+                    <div className="grid grid-cols-2 gap-1">
+                      <button
+                        type="button"
+                        onClick={() => actions.applyDominoShift(day.id, safeNowIdx, 15)}
+                        className="inline-flex items-center justify-center px-2 py-2 rounded-xl bg-[#C85A32] hover:bg-[#B24C27] text-white text-[11px] font-extrabold"
+                      >
+                        +15m
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => actions.applyDominoShift(day.id, safeNowIdx, 30)}
+                        className="inline-flex items-center justify-center px-2 py-2 rounded-xl bg-[#C85A32] hover:bg-[#B24C27] text-white text-[11px] font-extrabold"
+                      >
+                        +30m
+                      </button>
+                    </div>
                     <button
                       type="button"
                       onClick={actions.openQuickExpense}
@@ -404,15 +471,15 @@ export default function ItineraryTab({
         </div>
       )}
 
-      {/* 3. GLANCEABLE DAY COMMAND STRIP + AI OPTIMIZE DAY + QUIET MODE */}
-      <div className="rounded-2xl bg-white border border-[#E7E1D6] p-3 shadow-sm space-y-3">
+      {/* 3. TWO-TIER DAY COMMAND STRIP (Row 1: Primary Actions · Row 2: Telemetry) */}
+      <div className="rounded-2xl bg-white border border-[#E7E1D6] p-3 shadow-sm space-y-2.5">
+        {/* ROW 1: PRIMARY ACTIONS */}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-1.5">
-            {/* Interactive Daily Pin Map Pill */}
             <button
               type="button"
               onClick={() => setShowDayMap((v) => !v)}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-extrabold transition ${
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-extrabold transition ${
                 showDayMap
                   ? 'bg-[#16322B] text-white border-[#16322B]'
                   : 'bg-[#FAF8F4] border-[#E7E1D6] text-[#16322B] hover:border-[#16322B]'
@@ -422,121 +489,33 @@ export default function ItineraryTab({
               <span>{showDayMap ? 'Hide Map' : 'Live Map'}</span>
             </button>
 
-            {/* Weather Pill */}
             <button
               type="button"
-              onClick={() => toggleDrawer('weather')}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-bold transition ${
-                activeDrawer === 'weather'
-                  ? 'bg-sky-600 text-white border-sky-600'
-                  : day.weather.rainChance >= 50
-                  ? 'bg-sky-50 border-sky-300 text-sky-900'
-                  : 'bg-[#FAF8F4] border-[#E7E1D6] text-[#16322B]'
-              }`}
+              onClick={() => actions.optimizeDayRoute?.(day.id)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-[#C85A32] to-amber-600 hover:from-[#B54E2A] hover:to-amber-700 text-white text-xs font-extrabold shadow-sm"
+              title="Reorder flexible stops into the shortest geographic path & auto-fix opening-hour/transit conflicts"
             >
-              <WeatherIcon
-                condition={day.weather.condition}
-                className={`h-3.5 w-3.5 ${activeDrawer === 'weather' ? '!text-white' : ''}`}
-              />
-              <span>
-                {day.weather.tempF}°F ({day.weather.rainChance}%)
-              </span>
-              {liveSync?.weatherLive && (
-                <span
-                  className="h-1.5 w-1.5 rounded-full bg-emerald-500"
-                  title="Live Open-Meteo Forecast"
-                />
-              )}
+              <Route className="h-3.5 w-3.5" />
+              <span>AI Optimize Day</span>
             </button>
 
-            {/* Energy Pill */}
-            <button
-              type="button"
-              onClick={() => toggleDrawer('energy')}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-bold transition ${
-                activeDrawer === 'energy'
-                  ? 'bg-[#16322B] text-white border-[#16322B]'
-                  : energyPillClass
-              }`}
-            >
-              <Zap className="h-3.5 w-3.5" />
-              <span>Energy {energy.score}</span>
-              {energy.hasRestWindow && <span className="text-[10px]">· Rest✓</span>}
-              {mobilityOn && energy.mobilityFlags.length > 0 && (
-                <span className="text-[10px] text-rose-700 font-extrabold">
-                  · ♿ {energy.mobilityFlags.length}
-                </span>
-              )}
-            </button>
-
-            {/* Golden Hour / Photo Pill */}
-            <button
-              type="button"
-              onClick={() => toggleDrawer('daylight')}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-bold transition ${
-                activeDrawer === 'daylight'
-                  ? 'bg-amber-600 text-white border-amber-600'
-                  : 'bg-amber-50/80 border-amber-200 text-amber-950'
-              }`}
-            >
-              <Sunset className="h-3.5 w-3.5" />
-              <span>Golden {formatTime12(fromMins(daylight.eveningGoldenStart))}</span>
-              {photoOn && <span className="text-[10px]">· 📷</span>}
-            </button>
-
-            {/* Pit-Stop Radar Pill */}
-            {drivingLeg && (
+            {hasDayUndo && (
               <button
                 type="button"
-                onClick={() => toggleDrawer('pitstops')}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-bold transition ${
-                  activeDrawer === 'pitstops'
-                    ? 'bg-[#C85A32] text-white border-[#C85A32]'
-                    : 'bg-orange-50 border-orange-200 text-orange-950'
-                }`}
+                onClick={() => actions.undoDayRouteOptimize?.()}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-[#E7E1D6] bg-[#FAF8F4] hover:border-[#16322B] text-xs font-extrabold text-[#16322B]"
+                title="Undo Day Route Optimization"
               >
-                <Car className="h-3.5 w-3.5" />
-                <span>Pit-Stops ({drivingLeg.pitStops.length})</span>
+                <Undo2 className="h-3.5 w-3.5 text-[#C85A32]" />
+                <span>Undo</span>
               </button>
             )}
-
-            {/* 45 Free Mins Serendipity Pill */}
-            <button
-              type="button"
-              onClick={() => actions.openSerendipityModal(day.id)}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-extrabold transition ${
-                hasSkippedStop
-                  ? 'bg-amber-400 border-amber-500 text-[#16322B] animate-pulse'
-                  : 'bg-amber-50 border-amber-200 text-amber-950 hover:bg-amber-100'
-              }`}
-            >
-              <Sparkles className="h-3.5 w-3.5 text-[#C85A32]" />
-              <span>45 Free Mins?</span>
-            </button>
-
-            {/* Domino Pill */}
-            <button
-              type="button"
-              onClick={() => {
-                if (!liveMode) setLiveMode(true);
-                toggleDrawer('domino');
-              }}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-bold transition ${
-                activeDrawer === 'domino' || liveMode
-                  ? 'bg-[#C85A32] text-white border-[#C85A32]'
-                  : 'bg-[#FAF8F4] border-[#E7E1D6] text-[#16322B]'
-              }`}
-            >
-              <FastForward className="h-3.5 w-3.5" />
-              <span>{liveMode ? 'Domino ON' : 'Running Late?'}</span>
-            </button>
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
-            {/* Compact / Detailed Quiet Mode Density Switcher */}
             <div
               className="inline-flex items-center rounded-xl border border-[#E7E1D6] bg-[#FAF8F4] p-0.5"
-              title="Toggle Quiet Compact View vs. Full Detailed Cards"
+              title="Toggle Quiet Compact View vs. Full Detailed Cards (saved automatically)"
             >
               <button
                 type="button"
@@ -564,28 +543,6 @@ export default function ItineraryTab({
               </button>
             </div>
 
-            {/* NEW v35.4: 1-Click AI Optimize Day Route Button */}
-            <button
-              type="button"
-              onClick={() => actions.optimizeDayRoute?.(day.id)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-[#C85A32] to-amber-600 hover:from-[#B54E2A] hover:to-amber-700 text-white text-xs font-extrabold shadow-sm"
-              title="Reorder flexible stops into the shortest geographic path & auto-fix opening-hour/transit conflicts"
-            >
-              <Route className="h-3.5 w-3.5" />
-              <span>AI Optimize Day</span>
-            </button>
-
-            {hasDayUndo && (
-              <button
-                type="button"
-                onClick={() => actions.undoDayRouteOptimize?.()}
-                className="inline-flex items-center gap-1 px-2 py-1.5 rounded-xl border border-[#E7E1D6] bg-[#FAF8F4] hover:border-[#16322B] text-xs font-extrabold text-[#16322B]"
-                title="Undo Day Route Optimization"
-              >
-                <Undo2 className="h-3.5 w-3.5 text-[#C85A32]" />
-              </button>
-            )}
-
             <button
               type="button"
               onClick={actions.openAddStopModal}
@@ -597,7 +554,110 @@ export default function ItineraryTab({
           </div>
         </div>
 
-        {/* NEW v35.4: AI DAY ROUTE OPTIMIZATION RESULT BANNER */}
+        {/* ROW 2: GLANCEABLE TELEMETRY PILLS */}
+        <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-[#E7E1D6]/80">
+          <button
+            type="button"
+            onClick={() => toggleDrawer('weather')}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-bold transition ${
+              activeDrawer === 'weather'
+                ? 'bg-sky-600 text-white border-sky-600'
+                : day.weather.rainChance >= 50
+                ? 'bg-sky-50 border-sky-300 text-sky-900'
+                : 'bg-[#FAF8F4] border-[#E7E1D6] text-[#16322B]'
+            }`}
+          >
+            <WeatherIcon
+              condition={day.weather.condition}
+              className={`h-3.5 w-3.5 ${activeDrawer === 'weather' ? '!text-white' : ''}`}
+            />
+            <span>
+              {day.weather.tempF}°F ({day.weather.rainChance}%)
+            </span>
+            {liveSync?.weatherLive && (
+              <span
+                className="h-1.5 w-1.5 rounded-full bg-emerald-500"
+                title="Live Open-Meteo Forecast"
+              />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => toggleDrawer('energy')}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-bold transition ${
+              activeDrawer === 'energy'
+                ? 'bg-[#16322B] text-white border-[#16322B]'
+                : energyPillClass
+            }`}
+          >
+            <Zap className="h-3.5 w-3.5" />
+            <span>Energy {energy.score}</span>
+            {energy.hasRestWindow && <span className="text-[10px]">· Rest✓</span>}
+            {mobilityOn && energy.mobilityFlags.length > 0 && (
+              <span className="text-[10px] text-rose-700 font-extrabold">
+                · ♿ {energy.mobilityFlags.length}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => toggleDrawer('daylight')}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-bold transition ${
+              activeDrawer === 'daylight'
+                ? 'bg-amber-600 text-white border-amber-600'
+                : 'bg-amber-50/80 border-amber-200 text-amber-950'
+            }`}
+          >
+            <Sunset className="h-3.5 w-3.5" />
+            <span>Golden {formatTime12(fromMins(daylight.eveningGoldenStart))}</span>
+            {photoOn && <span className="text-[10px]">· 📷</span>}
+          </button>
+
+          {drivingLeg && (
+            <button
+              type="button"
+              onClick={() => toggleDrawer('pitstops')}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-bold transition ${
+                activeDrawer === 'pitstops'
+                  ? 'bg-[#C85A32] text-white border-[#C85A32]'
+                  : 'bg-orange-50 border-orange-200 text-orange-950'
+              }`}
+            >
+              <Car className="h-3.5 w-3.5" />
+              <span>Pit-Stops ({drivingLeg.pitStops.length})</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => actions.openSerendipityModal(day.id)}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-extrabold transition ${
+              hasSkippedStop
+                ? 'bg-amber-400 border-amber-500 text-[#16322B] animate-pulse'
+                : 'bg-amber-50 border-amber-200 text-amber-950 hover:bg-amber-100'
+            }`}
+          >
+            <Sparkles className="h-3.5 w-3.5 text-[#C85A32]" />
+            <span>45 Free Mins?</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => toggleDrawer('domino')}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-bold transition ${
+              activeDrawer === 'domino' || hasDominoCollision
+                ? 'bg-[#C85A32] text-white border-[#C85A32]'
+                : 'bg-[#FAF8F4] border-[#E7E1D6] text-[#16322B]'
+            }`}
+          >
+            <FastForward className="h-3.5 w-3.5" />
+            <span>{hasDominoCollision ? 'Domino Alert!' : 'Running Late?'}</span>
+          </button>
+        </div>
+
+        {/* AI DAY ROUTE OPTIMIZATION RESULT BANNER */}
         {dayBanner && (
           <div
             className={`rounded-xl border p-3 flex flex-wrap items-center justify-between gap-2.5 ${
@@ -888,8 +948,8 @@ export default function ItineraryTab({
           </div>
         )}
 
-        {/* DRAWER E: Domino Rescheduler */}
-        {(activeDrawer === 'domino' || liveMode) && (
+        {/* DRAWER E: Domino Rescheduler (Only opens on click or active collision — no double stack!) */}
+        {(activeDrawer === 'domino' || hasDominoCollision) && (
           <div className="rounded-xl bg-[#FFF6F2] border border-[#C85A32]/40 p-3.5 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
@@ -925,7 +985,7 @@ export default function ItineraryTab({
               </div>
             </div>
 
-            {actions.dominoAlert && actions.dominoAlert.dayId === day.id && (
+            {hasDominoCollision && (
               <div className="rounded-xl bg-white border border-rose-300 p-3 space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-extrabold text-rose-800 flex items-center gap-1.5">
@@ -961,21 +1021,54 @@ export default function ItineraryTab({
         )}
       </div>
 
-      {/* 4. REAL ZOOMABLE DAILY PIN MAP */}
+      {/* 4. REAL ZOOMABLE DAILY PIN MAP (Smoothly Scrolls to Clicked Stop Card!) */}
       {showDayMap && (
         <InteractiveMap
           mode="day"
           state={state}
           day={day}
           activeStopId={focusedPinStopId || highlightedStopId}
-          onSelectPin={(stopId) => {
-            setFocusedPinStopId(stopId);
-            setTimeout(() => setFocusedPinStopId(null), 2800);
-          }}
+          onSelectPin={scrollToStopCard}
         />
       )}
 
-      {/* 5. TIMELINE STOP CARDS (Clean, Vote-Free, Respects Quiet Mode) */}
+      {/* 5. CLEAN-SLATE EMPTY DAY WELCOME CARD */}
+      {sortedStops.length === 0 && (
+        <div className="rounded-2xl bg-white border-2 border-dashed border-[#D6CFC2] p-6 sm:p-8 text-center space-y-3">
+          <div className="h-11 w-11 rounded-2xl bg-emerald-50 border border-emerald-200 flex items-center justify-center mx-auto">
+            <Compass className="h-5 w-5 text-[#16322B]" />
+          </div>
+          <div>
+            <h4 className="text-base font-extrabold text-[#16322B]">
+              Day {day.dayNum} in {day.city} Is a Clean Canvas
+            </h4>
+            <p className="text-xs text-[#6B726E] mt-1 max-w-md mx-auto">
+              Start building your own Scotland day with curated local venues, custom stops with
+              map pins, or quick 45-minute gems.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+            <button
+              type="button"
+              onClick={actions.openAddStopModal}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#16322B] hover:bg-[#1E443B] text-white text-xs font-extrabold shadow-sm"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Discover {day.city} Stops
+            </button>
+            <button
+              type="button"
+              onClick={() => actions.openSerendipityModal(day.id)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-50 border border-amber-300 hover:bg-amber-100 text-amber-950 text-xs font-extrabold"
+            >
+              <Sparkles className="h-3.5 w-3.5 text-[#C85A32]" />
+              Browse 45-Min Gems
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* 6. TIMELINE STOP CARDS (With Refs for Scroll-to-Card + Inline Duration/Cost/Note Edit) */}
       <div className="space-y-1">
         {sortedStops.map((stop, idx) => {
           const venue = stop.venueId ? VENUES_BY_ID[stop.venueId] : null;
@@ -1001,6 +1094,8 @@ export default function ItineraryTab({
           const transit = nextStop
             ? computeInterStopTransit(stop, nextStop, day, state)
             : null;
+          const displayCost =
+            typeof stop.costUSD === 'number' ? stop.costUSD : venue?.costUSD || 0;
 
           const needsAccessibleAlert =
             mobilityOn &&
@@ -1026,6 +1121,10 @@ export default function ItineraryTab({
           return (
             <React.Fragment key={stop.id}>
               <div
+                ref={(el) => {
+                  if (el) stopCardRefs.current[stop.id] = el;
+                  else delete stopCardRefs.current[stop.id];
+                }}
                 draggable={!isAnchor}
                 onDragStart={() =>
                   !isAnchor && setDraggingStop({ dayId: day.id, stopId: stop.id })
@@ -1094,6 +1193,13 @@ export default function ItineraryTab({
                         {venue && showRichBody && (
                           <span className="px-2 py-0.5 rounded-md bg-[#FAF8F4] border border-[#E7E1D6] text-[11px] font-bold text-[#6B726E]">
                             {venue.category} · {venue.indoor ? 'Indoor' : 'Outdoor'}
+                          </span>
+                        )}
+
+                        {!venue && stop.areaLabel && showRichBody && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#FAF8F4] border border-[#E7E1D6] text-[10px] font-bold text-[#6B726E]">
+                            <MapPin className="h-2.5 w-2.5 text-[#C85A32]" />
+                            {stop.areaLabel}
                           </span>
                         )}
 
@@ -1207,7 +1313,9 @@ export default function ItineraryTab({
                         <>
                           <p className="text-xs text-[#6B726E] mt-0.5">
                             {venue?.neighborhood ? `${venue.neighborhood} · ` : ''}
-                            {stop.note || venue?.note}
+                            {stop.note !== undefined && stop.note !== ''
+                              ? stop.note
+                              : venue?.note}
                           </p>
 
                           {diningInfo && (
@@ -1343,13 +1451,9 @@ export default function ItineraryTab({
 
                   {/* Right: Cost & Quick Controls */}
                   <div className="flex flex-col items-end gap-2 shrink-0">
-                    {showRichBody && (venue?.costUSD || stop.costUSD) > 0 && (
+                    {showRichBody && displayCost > 0 && (
                       <span className="text-xs font-extrabold text-[#16322B]">
-                        {formatMoney(
-                          typeof stop.costUSD === 'number' ? stop.costUSD : venue.costUSD,
-                          state.currency
-                        )}
-                        /ea
+                        {formatMoney(displayCost, state.currency)}/ea
                       </span>
                     )}
 
@@ -1479,24 +1583,57 @@ export default function ItineraryTab({
                   </div>
                 )}
 
-                {/* EXPANDED STOP CONTROLS + MEMORY JOURNAL EDITOR */}
+                {/* EXPANDED STOP CONTROLS + INLINE DURATION / COST / NOTE + MEMORY JOURNAL */}
                 {isExpanded && !isAnchor && (
                   <div className="mt-3 pt-3 border-t border-[#E7E1D6] space-y-3">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <label className="inline-flex items-center gap-1.5 text-xs font-bold text-[#6B726E]">
-                        <span>Start:</span>
+                    {/* Row A: Time, Duration, Cost & Move */}
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                      <label className="font-bold text-[#6B726E] space-y-1">
+                        <span>Start Time</span>
                         <input
                           type="time"
                           value={stop.startTime}
                           onChange={(e) =>
                             actions.fixStopTime(day.id, stop.id, e.target.value)
                           }
-                          className="px-2 py-1 rounded-lg border border-[#E7E1D6] bg-white text-xs font-bold text-[#16322B]"
+                          className="w-full px-2 py-1.5 rounded-lg border border-[#E7E1D6] bg-white text-xs font-bold text-[#16322B]"
                         />
                       </label>
 
-                      <label className="inline-flex items-center gap-1.5 text-xs font-bold text-[#6B726E]">
-                        <span>Move to:</span>
+                      <label className="font-bold text-[#6B726E] space-y-1">
+                        <span>Duration (mins)</span>
+                        <input
+                          type="number"
+                          min="15"
+                          max="480"
+                          step="15"
+                          value={stop.durationMins || venue?.durationMins || 60}
+                          onChange={(e) =>
+                            actions.updateStopDetails?.(day.id, stop.id, {
+                              durationMins: Math.max(15, Number(e.target.value) || 60),
+                            })
+                          }
+                          className="w-full px-2 py-1.5 rounded-lg border border-[#E7E1D6] bg-white text-xs font-bold text-[#16322B]"
+                        />
+                      </label>
+
+                      <label className="font-bold text-[#6B726E] space-y-1">
+                        <span>Est. Cost / Person ($)</span>
+                        <input
+                          type="number"
+                          min="0"
+                          value={displayCost}
+                          onChange={(e) =>
+                            actions.updateStopDetails?.(day.id, stop.id, {
+                              costUSD: Math.max(0, Number(e.target.value) || 0),
+                            })
+                          }
+                          className="w-full px-2 py-1.5 rounded-lg border border-[#E7E1D6] bg-white text-xs font-bold text-[#16322B]"
+                        />
+                      </label>
+
+                      <label className="font-bold text-[#6B726E] space-y-1">
+                        <span>Move to Day</span>
                         <select
                           value={day.id}
                           onChange={(e) => {
@@ -1504,17 +1641,35 @@ export default function ItineraryTab({
                               actions.moveStopToDay(day.id, stop.id, e.target.value);
                             }
                           }}
-                          className="px-2 py-1 rounded-lg border border-[#E7E1D6] bg-white text-xs font-bold text-[#16322B]"
+                          className="w-full px-2 py-1.5 rounded-lg border border-[#E7E1D6] bg-white text-xs font-bold text-[#16322B]"
                         >
                           {state.days.map((d) => (
                             <option key={d.id} value={d.id}>
-                              Day {d.dayNum} · {d.city} ({d.weather.tempF}°F, {d.weather.rainChance}
-                              % rain)
+                              Day {d.dayNum} · {d.city}
                             </option>
                           ))}
                         </select>
                       </label>
+                    </div>
 
+                    {/* Row B: Inline Personal Note Editor */}
+                    <label className="block text-xs font-bold text-[#6B726E] space-y-1">
+                      <span>Personal Note / Reservation Reminder</span>
+                      <input
+                        type="text"
+                        value={stop.note !== undefined ? stop.note : venue?.note || ''}
+                        onChange={(e) =>
+                          actions.updateStopDetails?.(day.id, stop.id, {
+                            note: e.target.value,
+                          })
+                        }
+                        placeholder="Add table request, ticket info, or parking tip..."
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-[#E7E1D6] bg-white text-xs text-[#16322B]"
+                      />
+                    </label>
+
+                    {/* Row C: Reorder, Split, AI Swap, Remove */}
+                    <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
                         onClick={() => actions.moveStopWithinDay(day.id, stop.id, 'up')}
@@ -1562,6 +1717,7 @@ export default function ItineraryTab({
                       </button>
                     </div>
 
+                    {/* Memory Journal Row */}
                     <div className="rounded-xl bg-amber-50/60 border border-amber-200 p-3 flex flex-col sm:flex-row sm:items-center gap-2.5">
                       <div className="flex items-center gap-1 shrink-0">
                         <span className="text-[11px] font-extrabold text-amber-950 mr-1">

@@ -1,7 +1,7 @@
 // ============================================================================
-// Roamly v35.3 — Clean, Vote-Free Modals:
-// Guided Stop Discovery (with Care Add-On Filters & Terrain),
-// Divide & Conquer Split Track, 6-Step Traveler Profile Quiz & Quick Editor
+// Roamly v35.5 — Guided Stop Discovery (with Care Add-On Filters),
+// Custom Stop Scotland Area Pin Coordinates, Divide & Conquer Split Track,
+// 6-Step Traveler Profile Quiz & Quick Traveler Editor
 // File: src/modals/ItineraryAndGroupModals.jsx
 // ============================================================================
 
@@ -14,6 +14,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Accessibility,
+  MapPin,
 } from 'lucide-react';
 import { formatMoney, formatTime12 } from '../utils/formatters';
 import {
@@ -23,11 +24,63 @@ import {
   QUIZ_FOOD_OPTIONS,
   QUIZ_DIET_OPTIONS,
 } from '../data/catalog';
+import { VENUE_EXTRA_META } from '../data/ultimateData';
 import { buildDaySuggestions } from '../engines/scheduleEngine';
 import { ModalShell } from '../components/UiPrimitives';
 
+// Curated Scotland neighborhood & landmark pins so Custom Stops plot accurately on the Map
+const SCOTLAND_CUSTOM_AREAS = {
+  Edinburgh: [
+    { label: 'Old Town / Royal Mile', lat: 55.9498, lng: -3.1905 },
+    { label: 'New Town / Princes St', lat: 55.9533, lng: -3.1965 },
+    { label: 'Stockbridge / Dean Village', lat: 55.9576, lng: -3.2116 },
+    { label: 'Calton Hill / East End', lat: 55.9553, lng: -3.1825 },
+    { label: 'Leith Waterfront / Royal Yacht', lat: 55.9766, lng: -3.1705 },
+    { label: 'Grassmarket / West End', lat: 55.9475, lng: -3.1975 },
+  ],
+  Inverness: [
+    { label: 'Inverness City Centre / River Ness', lat: 57.4778, lng: -4.2247 },
+    { label: 'Loch Ness / Drumnadrochit', lat: 57.3341, lng: -4.4812 },
+    { label: 'Culloden / Clava Cairns', lat: 57.4755, lng: -4.0725 },
+    { label: 'Chanonry Point / Black Isle', lat: 57.5754, lng: -4.0897 },
+  ],
+  'Isle of Skye': [
+    { label: 'Portree Harbour & Town', lat: 57.4125, lng: -6.196 },
+    { label: 'Trotternish / Quiraing / Kilt Rock', lat: 57.6435, lng: -6.2654 },
+    { label: 'Dunvegan / Neist Point (West Skye)', lat: 57.4239, lng: -6.7885 },
+    { label: 'Carbost / Talisker / Glenbrittle', lat: 57.3025, lng: -6.3563 },
+    { label: 'Sligachan / Cuillin Foothills', lat: 57.2916, lng: -6.1783 },
+    { label: 'Sleat Peninsula / Armadale', lat: 57.0812, lng: -5.8995 },
+  ],
+  Glasgow: [
+    { label: 'Glasgow City Centre / George Sq', lat: 55.861, lng: -4.2502 },
+    { label: 'West End / Kelvingrove / Ashton Lane', lat: 55.8721, lng: -4.2927 },
+    { label: 'Finnieston Dining District', lat: 55.8634, lng: -4.2856 },
+  ],
+  Glencoe: [
+    { label: 'Glencoe Village & Lochan', lat: 56.6826, lng: -5.1023 },
+    { label: 'Three Sisters Viewpoint (A82)', lat: 56.6688, lng: -4.9854 },
+  ],
+  Oban: [
+    { label: 'Oban Bay & Ferry Pier', lat: 56.4152, lng: -5.471 },
+    { label: "McCaig's Tower Overlook", lat: 56.4158, lng: -5.4682 },
+  ],
+  'St Andrews': [
+    { label: 'Old Course & West Sands', lat: 56.3434, lng: -2.8025 },
+    { label: 'Cathedral Ruins & Castle', lat: 56.3396, lng: -2.7879 },
+  ],
+  'Fort William': [
+    { label: 'Fort William High St & Loch Linnhe', lat: 56.8198, lng: -5.1052 },
+    { label: 'Glenfinnan Viaduct Overlook', lat: 56.8762, lng: -5.4318 },
+  ],
+  Stirling: [
+    { label: 'Stirling Castle & Old Town', lat: 56.1238, lng: -3.9478 },
+    { label: 'National Wallace Monument', lat: 56.1388, lng: -3.9175 },
+  ],
+};
+
 // ----------------------------------------------------------------------------
-// 1. CONTEXT-AWARE DISCOVER & ADD STOPS MODAL (Vote-Free)
+// 1. CONTEXT-AWARE DISCOVER & ADD STOPS MODAL (With Custom Scotland Area Pins)
 // ----------------------------------------------------------------------------
 export function DiscoverStopModal({
   open,
@@ -46,16 +99,27 @@ export function DiscoverStopModal({
     durationMins: 75,
     costUSD: 0,
     note: '',
+    areaIdx: 0,
   });
 
   const careAddOns = state.careAddOns || {};
   const infantOn = Boolean(careAddOns.infant?.enabled);
   const mobilityOn = Boolean(careAddOns.mobility?.enabled);
+  const petOn = Boolean(careAddOns.pet?.enabled);
 
   const day = useMemo(
     () => state.days.find((d) => d.id === selectedDayId) || state.days[0],
     [state.days, selectedDayId]
   );
+
+  const cityAreas = useMemo(
+    () => SCOTLAND_CUSTOM_AREAS[day.city] || SCOTLAND_CUSTOM_AREAS.Edinburgh,
+    [day.city]
+  );
+
+  useEffect(() => {
+    setCustomDraft((d) => ({ ...d, areaIdx: 0 }));
+  }, [day.city]);
 
   const discovery = useMemo(
     () => buildDaySuggestions(day, state.travelers, careAddOns),
@@ -66,8 +130,9 @@ export function DiscoverStopModal({
     const chips = ['All', 'Dining', 'Culture', 'Sightseeing', 'Nature', 'Rain-Safe'];
     if (mobilityOn) chips.push('Step-Free');
     if (infantOn) chips.push('Baby-Friendly');
+    if (petOn) chips.push('Dog-Friendly');
     return chips;
-  }, [mobilityOn, infantOn]);
+  }, [mobilityOn, infantOn, petOn]);
 
   useEffect(() => {
     if (!filterChips.includes(filter)) setFilter('All');
@@ -78,20 +143,31 @@ export function DiscoverStopModal({
     if (filter === 'Rain-Safe') return item.venue.indoor;
     if (filter === 'Step-Free') return item.venue.stepFree;
     if (filter === 'Baby-Friendly') return item.venue.babyFriendly;
+    if (filter === 'Dog-Friendly') return Boolean(VENUE_EXTRA_META[item.venue.id]?.petFriendly);
     return item.venue.category === filter;
   });
 
   const handleCustomSubmit = (e) => {
     e.preventDefault();
     if (!customDraft.title.trim()) return;
+    const pickedArea = cityAreas[Number(customDraft.areaIdx) || 0] || cityAreas[0];
     onAddCustomStop(day.id, {
       title: customDraft.title.trim(),
       startTime: customDraft.startTime,
       durationMins: Number(customDraft.durationMins) || 60,
       costUSD: Number(customDraft.costUSD) || 0,
-      note: customDraft.note.trim(),
+      note: customDraft.note.trim() || (pickedArea ? `Area: ${pickedArea.label}` : ''),
+      areaLabel: pickedArea?.label || day.city,
+      customCoords: pickedArea ? { lat: pickedArea.lat, lng: pickedArea.lng } : null,
     });
-    setCustomDraft({ title: '', startTime: '15:30', durationMins: 75, costUSD: 0, note: '' });
+    setCustomDraft({
+      title: '',
+      startTime: '15:30',
+      durationMins: 75,
+      costUSD: 0,
+      note: '',
+      areaIdx: 0,
+    });
     onClose();
   };
 
@@ -100,7 +176,7 @@ export function DiscoverStopModal({
       open={open}
       onClose={onClose}
       title={`Discover & Add Stops — Day ${day.dayNum} (${day.city})`}
-      subtitle="Smart matches scored from your open time gaps, forecast, group quiz profiles & active Care Add-Ons."
+      subtitle="Smart Scotland matches scored from open time gaps, weather, group profiles & Care Add-Ons."
       maxWidth="max-w-3xl"
     >
       <div className="space-y-4">
@@ -180,7 +256,7 @@ export function DiscoverStopModal({
                       : 'bg-white text-[#6B726E] border-[#E7E1D6]'
                   }`}
                 >
-                  {f === 'Step-Free' ? '♿ Step-Free' : f}
+                  {f === 'Step-Free' ? '♿ Step-Free' : f === 'Dog-Friendly' ? '🐾 Dog-Friendly' : f}
                 </button>
               ))}
             </div>
@@ -291,6 +367,28 @@ export function DiscoverStopModal({
                 className="w-full px-3 py-2 rounded-xl border border-[#E7E1D6] bg-white text-xs font-bold text-[#16322B]"
               />
             </label>
+
+            {/* NEW v35.5: Scotland Area Map Pin Picker */}
+            <label className="block text-xs font-bold text-[#6B726E] space-y-1">
+              <span className="inline-flex items-center gap-1">
+                <MapPin className="h-3.5 w-3.5 text-[#C85A32]" />
+                Map Pin Area in {day.city} (for accurate Daily Map & transit estimates)
+              </span>
+              <select
+                value={customDraft.areaIdx}
+                onChange={(e) =>
+                  setCustomDraft({ ...customDraft, areaIdx: Number(e.target.value) })
+                }
+                className="w-full px-3 py-2 rounded-xl border border-[#E7E1D6] bg-white text-xs font-bold text-[#16322B]"
+              >
+                {cityAreas.map((area, idx) => (
+                  <option key={area.label} value={idx}>
+                    {area.label} ({area.lat.toFixed(3)}, {area.lng.toFixed(3)})
+                  </option>
+                ))}
+              </select>
+            </label>
+
             <div className="grid grid-cols-3 gap-2.5">
               <label className="text-xs font-bold text-[#6B726E] space-y-1">
                 <span>Start Time</span>
