@@ -1,6 +1,7 @@
 // ============================================================================
-// Roamly v35.5 — Complete Auth (Google + Email/Password + Forgot Password)
-// & Cloud Trip Manager (Create, Join, Rename, Duplicate, Delete & Clean Slate)
+// Roamly v35.6 — Complete Auth (Google + Email/Password + Forgot Password),
+// Cloud Trip Manager (Create, Join, Rename, Duplicate, Delete) + 1-Click
+// "Sync Now" & Relative Last-Synced Timestamp
 // File: src/modals/AccountAndSyncModal.jsx
 // ============================================================================
 
@@ -32,6 +33,7 @@ import {
   isCloudConfigured,
   buildCloudInviteUrl,
 } from '../utils/cloudSync';
+import { formatRelativeTime } from '../utils/formatters';
 import { ModalShell } from '../components/UiPrimitives';
 
 export default function AccountAndSyncModal({
@@ -43,6 +45,7 @@ export default function AccountAndSyncModal({
   myCloudTrips = [],
   authBusy,
   syncStatus,
+  lastSyncedAt,
   onSignInGoogle,
   onSignInEmail,
   onSignUpEmail,
@@ -52,25 +55,25 @@ export default function AccountAndSyncModal({
   onJoinCloudTrip,
   onSwitchCloudTrip,
   onLeaveCloudTrip,
+  onForceSyncNow,
   onRenameCloudTrip,
   onDuplicateCloudTrip,
   onDeleteCloudTrip,
   onStartCleanSlate,
   onLoadScotlandDemo,
 }) {
-  // Email Auth Form State
   const [authMode, setAuthMode] = useState('signin'); // 'signin' | 'signup'
   const [displayName, setDisplayName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
 
-  // Cloud Trip Actions State
   const [joinCode, setJoinCode] = useState('');
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [renamingId, setRenamingId] = useState(null);
   const [renameDraft, setRenameDraft] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
+  const [syncingNow, setSyncingNow] = useState(false);
 
   const [errorMsg, setErrorMsg] = useState('');
   const [infoMsg, setInfoMsg] = useState('');
@@ -149,6 +152,19 @@ export default function AccountAndSyncModal({
     }
   };
 
+  const handleForceSync = async () => {
+    clearFeedback();
+    setSyncingNow(true);
+    try {
+      await onForceSyncNow?.();
+      setInfoMsg('Latest itinerary, stays & receipts synced to Cloud Firestore!');
+    } catch (err) {
+      setErrorMsg(err?.message || 'Could not sync right now — check your connection.');
+    } finally {
+      setSyncingNow(false);
+    }
+  };
+
   const handleSaveRename = async (tripId) => {
     clearFeedback();
     if (!renameDraft.trim()) return;
@@ -191,6 +207,7 @@ export default function AccountAndSyncModal({
   };
 
   const collaborators = cloudMeta?.collaborators || [];
+  const syncedAgoLabel = formatRelativeTime(lastSyncedAt || cloudMeta?.lastEditedBy?.at);
 
   return (
     <ModalShell
@@ -201,7 +218,6 @@ export default function AccountAndSyncModal({
       maxWidth="max-w-xl"
     >
       <div className="space-y-4">
-        {/* Feedback Banners */}
         {errorMsg && (
           <div className="rounded-xl bg-rose-50 border border-rose-300 p-3 flex items-start gap-2 text-xs text-rose-900 font-bold">
             <AlertTriangle className="h-4 w-4 text-rose-600 shrink-0 mt-0.5" />
@@ -215,26 +231,20 @@ export default function AccountAndSyncModal({
           </div>
         )}
 
-        {/* Setup Needed Notice (Shown only if Firebase keys aren't pasted) */}
         {!configured && (
           <div className="rounded-2xl bg-amber-50 border border-amber-300 p-4 space-y-1.5">
             <div className="text-xs font-extrabold text-amber-950 flex items-center gap-1.5">
               <Sparkles className="h-4 w-4 text-[#C85A32]" />
-              <span>Firebase Keys Needed for Cloud Sign-In</span>
+              <span>Environment Variables Needed for Cloud Sign-In</span>
             </div>
             <p className="text-xs text-amber-900 leading-relaxed">
-              Paste your 6-line Firebase web config into{' '}
-              <code className="px-1.5 py-0.5 rounded bg-white border border-amber-200 font-mono text-[11px]">
-                src/utils/cloudSync.js
-              </code>{' '}
+              Add your <code className="px-1 py-0.5 rounded bg-white font-mono">VITE_FIREBASE_*</code>{' '}
+              environment variables in Vercel (or local <code className="font-mono">.env.local</code>)
               to enable live Google and Email/Password accounts.
             </p>
           </div>
         )}
 
-        {/* ================================================================= */}
-        {/* 1. SIGNED-OUT VIEW: GOOGLE + EMAIL/PASSWORD + FORGOT PASSWORD     */}
-        {/* ================================================================= */}
         {!user ? (
           <div className="space-y-4">
             <div className="rounded-2xl bg-white border border-[#E7E1D6] p-5 space-y-4 shadow-xs">
@@ -243,7 +253,7 @@ export default function AccountAndSyncModal({
                   <Cloud className="h-5 w-5 text-amber-300" />
                 </div>
                 <h4 className="text-base font-extrabold text-[#16322B]">
-                  Sign In to Save & Share Your Scotland Trip
+                  Sign In to Save & Share Your Trip
                 </h4>
                 <p className="text-xs text-[#6B726E] max-w-sm mx-auto">
                   New accounts start with a clean Scotland canvas — or automatically open your
@@ -251,7 +261,6 @@ export default function AccountAndSyncModal({
                 </p>
               </div>
 
-              {/* Google Primary Sign-In */}
               <button
                 type="button"
                 disabled={!configured || authBusy}
@@ -266,7 +275,6 @@ export default function AccountAndSyncModal({
                 <span>{authBusy ? 'Connecting...' : 'Continue with Google'}</span>
               </button>
 
-              {/* Divider */}
               <div className="relative flex items-center justify-center">
                 <div className="border-t border-[#E7E1D6] w-full" />
                 <span className="bg-white px-3 text-[10px] font-extrabold uppercase tracking-wider text-[#6B726E] shrink-0">
@@ -275,7 +283,6 @@ export default function AccountAndSyncModal({
                 <div className="border-t border-[#E7E1D6] w-full" />
               </div>
 
-              {/* Sign In vs Create Account Toggle */}
               <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#FAF8F4] border border-[#E7E1D6]">
                 <button
                   type="button"
@@ -307,7 +314,6 @@ export default function AccountAndSyncModal({
                 </button>
               </div>
 
-              {/* Email / Password Form */}
               <form onSubmit={handleEmailSubmit} className="space-y-2.5">
                 {authMode === 'signup' && (
                   <div className="relative">
@@ -381,7 +387,6 @@ export default function AccountAndSyncModal({
               </form>
             </div>
 
-            {/* Clean Slate vs Sample Demo Switcher (Even while signed out) */}
             <div className="rounded-2xl bg-[#FAF8F4] border border-[#E7E1D6] p-3.5 flex flex-wrap items-center justify-between gap-2">
               <div className="text-[11px] text-[#6B726E]">
                 <strong className="text-[#16322B]">Testing Roamly locally?</strong> Reset to a
@@ -412,9 +417,6 @@ export default function AccountAndSyncModal({
             </div>
           </div>
         ) : (
-          /* ================================================================= */
-          /* 2. SIGNED-IN VIEW: PROFILE, ACTIVE CLOUD SYNC & TRIP MANAGER      */
-          /* ================================================================= */
           <div className="space-y-4">
             {/* Signed-In User Banner */}
             <div className="rounded-2xl bg-white border border-emerald-300 p-4 flex flex-wrap items-center justify-between gap-3 shadow-xs">
@@ -451,21 +453,37 @@ export default function AccountAndSyncModal({
               </button>
             </div>
 
-            {/* Active Shared Cloud Trip Card */}
+            {/* Active Shared Cloud Trip Card + 1-Click Sync Now + Relative Timestamp */}
             {activeCloudTripId ? (
               <div className="rounded-2xl bg-gradient-to-br from-[#16322B] to-[#234A40] text-white p-4 space-y-3 shadow-sm">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-emerald-200">
                     <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
-                    <span>Live Cloud Sync Active ({syncStatus})</span>
+                    <span>
+                      Cloud Sync: {syncStatus} · {syncedAgoLabel}
+                    </span>
                   </div>
-                  <button
-                    type="button"
-                    onClick={onLeaveCloudTrip}
-                    className="text-[11px] font-bold text-emerald-200 hover:text-white underline"
-                  >
-                    Work Offline (Local Copy)
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={syncingNow || authBusy}
+                      onClick={handleForceSync}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-[11px] font-extrabold text-white"
+                      title="Force push your latest edits to Cloud Firestore immediately"
+                    >
+                      <RefreshCw
+                        className={`h-3 w-3 ${syncingNow ? 'animate-spin' : ''}`}
+                      />
+                      {syncingNow ? 'Syncing...' : 'Sync Now'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onLeaveCloudTrip}
+                      className="text-[11px] font-bold text-emerald-200 hover:text-white underline"
+                    >
+                      Work Offline
+                    </button>
+                  </div>
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-2 bg-white/10 border border-white/15 rounded-xl p-3">
@@ -473,7 +491,7 @@ export default function AccountAndSyncModal({
                     <div className="text-[10px] font-bold uppercase text-emerald-200">
                       Trip Invite Code
                     </div>
-                    <div className="text-lg font-black tracking-wider font-mono">
+                    <div className="text-base sm:text-lg font-black tracking-wider font-mono">
                       {activeCloudTripId}
                     </div>
                   </div>
@@ -516,7 +534,8 @@ export default function AccountAndSyncModal({
 
                 {cloudMeta?.lastEditedBy?.name && (
                   <div className="text-[11px] text-emerald-100/90">
-                    Last updated by <strong>{cloudMeta.lastEditedBy.name}</strong>
+                    Last updated by <strong>{cloudMeta.lastEditedBy.name}</strong> ·{' '}
+                    {formatRelativeTime(cloudMeta.lastEditedBy.at)}
                   </div>
                 )}
 
@@ -571,7 +590,6 @@ export default function AccountAndSyncModal({
               </div>
             )}
 
-            {/* Join a Friend's Shared Trip */}
             <form
               onSubmit={handleJoin}
               className="rounded-2xl bg-white border border-[#E7E1D6] p-4 space-y-2.5"
@@ -584,7 +602,7 @@ export default function AccountAndSyncModal({
                   type="text"
                   value={joinCode}
                   onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
-                  placeholder="Enter Invite Code (e.g., ROAM-7K2P)"
+                  placeholder="Enter Invite Code (e.g., ROAM-7K2P-9M4X)"
                   className="flex-1 px-3 py-2 rounded-xl border border-[#E7E1D6] bg-[#FAF8F4] font-mono text-xs font-extrabold uppercase text-[#16322B]"
                 />
                 <button
@@ -597,7 +615,6 @@ export default function AccountAndSyncModal({
               </div>
             </form>
 
-            {/* My Cloud Trips Manager (Open, Rename, Duplicate, Delete) */}
             <div className="rounded-2xl bg-white border border-[#E7E1D6] p-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="text-xs font-extrabold text-[#16322B]">
@@ -634,7 +651,7 @@ export default function AccountAndSyncModal({
               {myCloudTrips.length === 0 ? (
                 <p className="text-xs text-[#6B726E] py-2">
                   No cloud trips saved yet — click <strong>Save to Cloud & Share</strong> above to
-                  save your current Scotland itinerary to your profile!
+                  save your current itinerary to your profile!
                 </p>
               ) : (
                 <div className="space-y-2 max-h-56 overflow-y-auto">

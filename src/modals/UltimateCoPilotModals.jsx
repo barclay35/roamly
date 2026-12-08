@@ -1,15 +1,15 @@
 // ============================================================================
-// Roamly v35 — Ultimate Co-Pilot & Luxury Concierge Modals (6 Modals):
-// 1. Offline Safety, Medical & Emergency Vault
-// 2. Translated Full-Screen Chef Allergy Card
+// Roamly v35.6 — Ultimate Co-Pilot & Luxury Concierge Modals (Region-Aware):
+// 1. Offline Safety, Medical & Emergency Vault (Custom Stays + regionProfile)
+// 2. Translated Full-Screen Chef Allergy Card (Dark-Mode Safe High Contrast)
 // 3. Flight Delay & Passenger Rights Shield (UK261 / EU261 / US DOT)
-// 4. Pocket Currency & Local Tipping Calculator
+// 4. Pocket Currency & Local Tipping Calculator (8 Global Currencies)
 // 5. "We Have 45 Free Mins" Serendipity Gem Picker
-// 6. Post-Trip Memory Journal & Shareable "Trip Wrapped" Recap Card
+// 6. Post-Trip Memory Journal & Shareable "Roamly Trip Wrapped" Recap Card
 // File: src/modals/UltimateCoPilotModals.jsx
 // ============================================================================
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   ShieldAlert,
   Download,
@@ -32,16 +32,17 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import {
+  SUPPORTED_CURRENCIES,
   formatMoney,
-  formatTime12,
   formatDateShort,
 } from '../utils/formatters';
-import { HOTELS_BY_ID, VENUES_BY_ID } from '../data/catalog';
+import { VENUES_BY_ID } from '../data/catalog';
+import { CHEF_ALLERGY_TRANSLATIONS } from '../data/ultimateData';
 import {
-  EMERGENCY_VAULT,
-  SERENDIPITY_GEMS,
-  CHEF_ALLERGY_TRANSLATIONS,
-} from '../data/ultimateData';
+  getDestinationPack,
+  getRegionProfile,
+  getAllHotels,
+} from '../data/destinationPacks';
 import {
   downloadOfflineEmergencyHtml,
   evaluateFlightDelayRights,
@@ -59,40 +60,53 @@ export function EmergencyVaultModal({
   state,
   onUpdateInsurance,
 }) {
-  const [selectedCity, setSelectedCity] = useState('Edinburgh');
-  const [editingIns, setEditingIns] = useState(false);
+  const pack = getDestinationPack(state?.destinationId || 'scotland');
+  const region = getRegionProfile(state);
+  const vaultKeys = Object.keys(pack.emergencyVault || {});
+  const [selectedCity, setSelectedCity] = useState(vaultKeys[0] || region.defaultCity);
 
   const care = state.careAddOns || {};
   const ins = state.insuranceInfo || {};
-  const cityInfo = EMERGENCY_VAULT[selectedCity] || EMERGENCY_VAULT.Edinburgh;
+  const cityInfo =
+    pack.emergencyVault?.[selectedCity] ||
+    pack.emergencyVault?.[vaultKeys[0]] ||
+    {};
+
+  const [editingIns, setEditingIns] = useState(false);
+
+  const handleDownloadOffline = () => {
+    const mergedHotelsById = Object.fromEntries(
+      getAllHotels(state).map((h) => [h.id, h])
+    );
+    downloadOfflineEmergencyHtml(state, mergedHotelsById, pack.emergencyVault);
+  };
 
   return (
     <ModalShell
       open={open}
       onClose={onClose}
       title="Offline Safety, Medical & Emergency Vault"
-      subtitle="Zero-signal protection for the Scottish Highlands & Isle of Skye"
+      subtitle={`Zero-signal protection for ${region.countryName} — emergency numbers, urgent care & policy details`}
       maxWidth="max-w-2xl"
     >
       <div className="space-y-4">
-        {/* Top SOS Banner + Offline Pocket Sheet Download */}
         <div className="rounded-2xl bg-rose-900 text-white p-4 flex flex-wrap items-center justify-between gap-3">
           <div>
             <div className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-rose-200">
               <ShieldAlert className="h-4 w-4" />
-              <span>UK Emergency: 999 or 112 · Medical Advice: NHS 111</span>
+              <span>
+                {region.countryName} Emergency: {region.emergencyNumber} · Medical:{' '}
+                {region.medicalAdviceLine}
+              </span>
             </div>
             <p className="text-xs text-rose-100/90 mt-1">
-              Download your self-contained Offline HTML Pocket Sheet before
-              driving north of Inverness—works in Safari/Chrome with zero cell
-              signal.
+              Download your self-contained Offline HTML Pocket Sheet before rural drives—works in
+              Safari/Chrome with zero cell signal.
             </p>
           </div>
           <button
             type="button"
-            onClick={() =>
-              downloadOfflineEmergencyHtml(state, HOTELS_BY_ID, EMERGENCY_VAULT)
-            }
+            onClick={handleDownloadOffline}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white text-rose-950 text-xs font-extrabold hover:bg-rose-50 shadow-sm shrink-0"
           >
             <Download className="h-3.5 w-3.5" />
@@ -100,9 +114,8 @@ export function EmergencyVaultModal({
           </button>
         </div>
 
-        {/* City Selector */}
         <div className="flex flex-wrap items-center gap-1.5">
-          {Object.keys(EMERGENCY_VAULT).map((city) => (
+          {vaultKeys.map((city) => (
             <button
               key={city}
               type="button"
@@ -118,7 +131,6 @@ export function EmergencyVaultModal({
           ))}
         </div>
 
-        {/* City Medical & Care Pins */}
         <div className="rounded-2xl bg-white border border-[#E7E1D6] p-4 space-y-2.5 text-xs">
           <div className="font-extrabold text-sm text-[#16322B]">
             {selectedCity} Urgent Care, Pharmacy & Embassy
@@ -128,17 +140,13 @@ export function EmergencyVaultModal({
               <div className="text-[10px] font-extrabold uppercase text-rose-700">
                 Nearest Urgent Care (A&E)
               </div>
-              <div className="font-bold text-[#16322B] mt-0.5">
-                {cityInfo.urgentCare}
-              </div>
+              <div className="font-bold text-[#16322B] mt-0.5">{cityInfo.urgentCare}</div>
             </div>
             <div className="p-2.5 rounded-xl bg-[#FAF8F4] border border-[#E7E1D6]">
               <div className="text-[10px] font-extrabold uppercase text-emerald-700">
                 Late / 24h Pharmacy
               </div>
-              <div className="font-bold text-[#16322B] mt-0.5">
-                {cityInfo.pharmacy24h}
-              </div>
+              <div className="font-bold text-[#16322B] mt-0.5">{cityInfo.pharmacy24h}</div>
             </div>
           </div>
 
@@ -181,12 +189,11 @@ export function EmergencyVaultModal({
           <div className="p-2.5 rounded-xl bg-[#FAF8F4] border border-[#E7E1D6] flex items-center gap-2">
             <Phone className="h-3.5 w-3.5 text-[#16322B] shrink-0" />
             <span className="text-[#16322B]">
-              <strong>US Consulate / Embassy:</strong> {cityInfo.embassy}
+              <strong>Embassy / Consulate:</strong> {cityInfo.embassy}
             </span>
           </div>
         </div>
 
-        {/* Editable Travel Insurance & Medical Quick Card */}
         <div className="rounded-2xl bg-white border border-[#E7E1D6] p-4 space-y-2.5">
           <div className="flex items-center justify-between">
             <span className="text-xs font-extrabold text-[#16322B]">
@@ -208,9 +215,7 @@ export function EmergencyVaultModal({
                 <input
                   type="text"
                   value={ins.provider || ''}
-                  onChange={(e) =>
-                    onUpdateInsurance({ provider: e.target.value })
-                  }
+                  onChange={(e) => onUpdateInsurance({ provider: e.target.value })}
                   className="w-full px-2.5 py-1.5 rounded-lg border border-[#E7E1D6] bg-[#FAF8F4] text-[#16322B]"
                 />
               </label>
@@ -219,9 +224,7 @@ export function EmergencyVaultModal({
                 <input
                   type="text"
                   value={ins.policyNumber || ''}
-                  onChange={(e) =>
-                    onUpdateInsurance({ policyNumber: e.target.value })
-                  }
+                  onChange={(e) => onUpdateInsurance({ policyNumber: e.target.value })}
                   className="w-full px-2.5 py-1.5 rounded-lg border border-[#E7E1D6] bg-[#FAF8F4] text-[#16322B] font-mono"
                 />
               </label>
@@ -230,9 +233,7 @@ export function EmergencyVaultModal({
                 <input
                   type="text"
                   value={ins.hotline || ''}
-                  onChange={(e) =>
-                    onUpdateInsurance({ hotline: e.target.value })
-                  }
+                  onChange={(e) => onUpdateInsurance({ hotline: e.target.value })}
                   className="w-full px-2.5 py-1.5 rounded-lg border border-[#E7E1D6] bg-[#FAF8F4] text-[#16322B]"
                 />
               </label>
@@ -252,9 +253,7 @@ export function EmergencyVaultModal({
                 <input
                   type="text"
                   value={ins.medicalNotes || ''}
-                  onChange={(e) =>
-                    onUpdateInsurance({ medicalNotes: e.target.value })
-                  }
+                  onChange={(e) => onUpdateInsurance({ medicalNotes: e.target.value })}
                   className="w-full px-2.5 py-1.5 rounded-lg border border-[#E7E1D6] bg-[#FAF8F4] text-[#16322B]"
                 />
               </label>
@@ -263,25 +262,25 @@ export function EmergencyVaultModal({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
               <div>
                 <span className="text-[#6B726E]">Provider:</span>{' '}
-                <strong>{ins.provider}</strong>
+                <strong>{ins.provider || 'Not entered'}</strong>
               </div>
               <div>
                 <span className="text-[#6B726E]">Policy #:</span>{' '}
                 <code className="px-1.5 py-0.5 rounded bg-[#FAF8F4] font-bold">
-                  {ins.policyNumber}
+                  {ins.policyNumber || 'N/A'}
                 </code>
               </div>
               <div>
                 <span className="text-[#6B726E]">24/7 Hotline:</span>{' '}
-                <strong>{ins.hotline}</strong>
+                <strong>{ins.hotline || 'Not entered'}</strong>
               </div>
               <div>
                 <span className="text-[#6B726E]">Home Contact:</span>{' '}
-                <strong>{ins.emergencyContact}</strong>
+                <strong>{ins.emergencyContact || 'Not entered'}</strong>
               </div>
               <div className="sm:col-span-2 text-[#6B726E]">
                 Notes:{' '}
-                <strong className="text-[#16322B]">{ins.medicalNotes}</strong>
+                <strong className="text-[#16322B]">{ins.medicalNotes || 'None listed'}</strong>
               </div>
             </div>
           )}
@@ -294,12 +293,7 @@ export function EmergencyVaultModal({
 // ----------------------------------------------------------------------------
 // 2. TRANSLATED FULL-SCREEN CHEF ALLERGY CARD MODAL
 // ----------------------------------------------------------------------------
-export function ChefAllergyCardModal({
-  open,
-  onClose,
-  state,
-  onChangeLanguage,
-}) {
+export function ChefAllergyCardModal({ open, onClose, state, onChangeLanguage }) {
   const dietary = state.careAddOns?.dietary || {
     allergies: ['Pescatarian'],
     language: 'en',
@@ -327,7 +321,6 @@ export function ChefAllergyCardModal({
       maxWidth="max-w-xl"
     >
       <div className="space-y-4">
-        {/* Language Switcher */}
         <div className="flex flex-wrap items-center gap-1.5">
           <Globe className="h-4 w-4 text-[#C85A32]" />
           {Object.entries(CHEF_ALLERGY_TRANSLATIONS).map(([code, entry]) => (
@@ -349,8 +342,8 @@ export function ChefAllergyCardModal({
           ))}
         </div>
 
-        {/* High-Contrast Chef Display Card */}
-        <div className="rounded-2xl bg-white border-4 border-rose-600 p-5 sm:p-6 shadow-md space-y-4">
+        {/* High-Contrast Chef Display Card (Protected with rp-keep-light in Dark Mode) */}
+        <div className="rp-keep-light rounded-2xl bg-white border-4 border-rose-600 p-5 sm:p-6 shadow-md space-y-4">
           <div className="flex items-center gap-2 text-rose-700 font-black text-base sm:text-lg tracking-tight">
             <AlertTriangle className="h-6 w-6 shrink-0" />
             <span>{pack.header}</span>
@@ -389,7 +382,8 @@ export function FlightDelayShieldModal({
   state,
   onLogDelayAndRipple,
 }) {
-  const [region, setRegion] = useState('UK261');
+  const regionProfile = getRegionProfile(state);
+  const [region, setRegion] = useState(regionProfile.delayRightsDefault || 'UK261');
   const [delayHours, setDelayHours] = useState(3.5);
   const [distanceKm, setDistanceKm] = useState(5200);
   const [extraordinary, setExtraordinary] = useState(false);
@@ -416,7 +410,6 @@ export function FlightDelayShieldModal({
       maxWidth="max-w-2xl"
     >
       <div className="space-y-4">
-        {/* Inputs */}
         <div className="rounded-2xl bg-white border border-[#E7E1D6] p-4 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
           <label className="space-y-1 font-bold text-[#6B726E]">
             <span>Jurisdiction</span>
@@ -449,13 +442,9 @@ export function FlightDelayShieldModal({
               onChange={(e) => setDistanceKm(Number(e.target.value))}
               className="w-full px-2.5 py-2 rounded-xl border border-[#E7E1D6] bg-[#FAF8F4] font-extrabold text-[#16322B]"
             >
-              <option value={900}>
-                Short-Haul (&lt;1,500 km · e.g., EDI–LHR)
-              </option>
+              <option value={900}>Short-Haul (&lt;1,500 km · e.g., EDI–LHR)</option>
               <option value={2400}>Medium-Haul (1,500–3,500 km)</option>
-              <option value={5200}>
-                Long-Haul (&gt;3,500 km · e.g., EWR–EDI)
-              </option>
+              <option value={5200}>Long-Haul (&gt;3,500 km · e.g., EWR–EDI)</option>
             </select>
           </label>
 
@@ -467,13 +456,11 @@ export function FlightDelayShieldModal({
               className="accent-[#C85A32]"
             />
             <span>
-              Airline claims "Extraordinary Circumstances" (Severe weather / ATC
-              strike)
+              Airline claims "Extraordinary Circumstances" (Severe weather / ATC strike)
             </span>
           </label>
         </div>
 
-        {/* Verdict Card */}
         <div
           className={`rounded-2xl border p-4 space-y-2.5 ${
             verdict.eligibleCash
@@ -486,9 +473,7 @@ export function FlightDelayShieldModal({
               <div className="text-[11px] font-extrabold uppercase text-[#6B726E]">
                 Estimated Statutory Compensation ({region})
               </div>
-              <div className="text-xl font-black text-[#16322B]">
-                {verdict.totalLabel}
-              </div>
+              <div className="text-xl font-black text-[#16322B]">{verdict.totalLabel}</div>
               <div className="text-xs font-bold text-emerald-900">
                 {verdict.perPassengerLabel}
               </div>
@@ -526,7 +511,6 @@ export function FlightDelayShieldModal({
           </ul>
         </div>
 
-        {/* Saved Timestamp Logs */}
         {(state.delayLogs || []).length > 0 && (
           <div className="rounded-xl bg-white border border-[#E7E1D6] p-3 space-y-1.5">
             <div className="text-xs font-extrabold text-[#16322B]">
@@ -538,8 +522,7 @@ export function FlightDelayShieldModal({
                 className="text-[11px] text-[#6B726E] flex items-center justify-between border-t border-[#E7E1D6] pt-1.5"
               >
                 <span>
-                  <strong>{log.region}</strong> · +{log.delayHours}h ·{' '}
-                  {log.totalLabel}
+                  <strong>{log.region}</strong> · +{log.delayHours}h · {log.totalLabel}
                 </span>
                 <span className="font-mono">{log.timestamp}</span>
               </div>
@@ -552,18 +535,26 @@ export function FlightDelayShieldModal({
 }
 
 // ----------------------------------------------------------------------------
-// 4. POCKET CURRENCY & LOCAL TIPPING CALCULATOR MODAL
+// 4. POCKET CURRENCY & LOCAL TIPPING CALCULATOR (8 Global Currencies + Region)
 // ----------------------------------------------------------------------------
 export function TipFxModal({ open, onClose, state }) {
+  const region = getRegionProfile(state);
+  const localCur = region.localCurrency || 'GBP';
+  const homeCur =
+    state.currency === localCur ? (localCur === 'USD' ? 'GBP' : 'USD') : state.currency || 'USD';
+
   const [amount, setAmount] = useState('78');
-  const [fromCurrency, setFromCurrency] = useState('GBP');
-  const [toCurrency, setToCurrency] = useState(
-    state.currency === 'GBP' ? 'USD' : state.currency || 'USD'
-  );
+  const [fromCurrency, setFromCurrency] = useState(localCur);
+  const [toCurrency, setToCurrency] = useState(homeCur);
   const [tipPct, setTipPct] = useState(10);
-  const [splitWays, setSplitWays] = useState(
-    Math.max(1, (state.travelers || []).length)
-  );
+  const [splitWays, setSplitWays] = useState(Math.max(1, (state.travelers || []).length));
+
+  useEffect(() => {
+    if (open) {
+      setFromCurrency(localCur);
+      setToCurrency(homeCur);
+    }
+  }, [open, localCur, homeCur]);
 
   const calc = useMemo(
     () =>
@@ -582,7 +573,7 @@ export function TipFxModal({ open, onClose, state }) {
       open={open}
       onClose={onClose}
       title="Pocket Currency & Local Tipping Calculator"
-      subtitle="Instant GBP / EUR / USD conversion with UK Service Charge etiquette"
+      subtitle={`Live ECB conversion across 8 global currencies with ${region.countryName} tipping etiquette`}
       maxWidth="max-w-md"
     >
       <div className="space-y-4">
@@ -604,19 +595,20 @@ export function TipFxModal({ open, onClose, state }) {
               <select
                 value={fromCurrency}
                 onChange={(e) => setFromCurrency(e.target.value)}
-                className="w-full px-2.5 py-2.5 rounded-xl border border-[#E7E1D6] bg-[#FAF8F4] font-extrabold text-[#16322B]"
+                className="w-full px-2 py-2.5 rounded-xl border border-[#E7E1D6] bg-[#FAF8F4] font-extrabold text-[#16322B]"
               >
-                <option value="GBP">GBP (£)</option>
-                <option value="EUR">EUR (€)</option>
-                <option value="USD">USD ($)</option>
+                {SUPPORTED_CURRENCIES.map((c) => (
+                  <option key={c.code} value={c.code}>
+                    {c.label}
+                  </option>
+                ))}
               </select>
             </label>
           </div>
 
-          {/* Tip Presets */}
           <div className="space-y-1.5">
             <div className="font-bold text-[#6B726E]">
-              Tip % (UK Norm: 0% Pub · 10–12.5% Table)
+              Tip % ({region.countryName}: {region.tippingNorm})
             </div>
             <div className="flex flex-wrap gap-1.5">
               {[0, 10, 12.5, 15, 18, 20].map((pct) => (
@@ -644,9 +636,11 @@ export function TipFxModal({ open, onClose, state }) {
                 onChange={(e) => setToCurrency(e.target.value)}
                 className="w-full px-2.5 py-2 rounded-xl border border-[#E7E1D6] bg-[#FAF8F4] font-extrabold text-[#16322B]"
               >
-                <option value="USD">USD ($)</option>
-                <option value="GBP">GBP (£)</option>
-                <option value="EUR">EUR (€)</option>
+                {SUPPORTED_CURRENCIES.map((c) => (
+                  <option key={c.code} value={c.code}>
+                    {c.label}
+                  </option>
+                ))}
               </select>
             </label>
             <label className="space-y-1 font-bold text-[#6B726E]">
@@ -656,16 +650,13 @@ export function TipFxModal({ open, onClose, state }) {
                 min="1"
                 max="12"
                 value={splitWays}
-                onChange={(e) =>
-                  setSplitWays(Math.max(1, Number(e.target.value) || 1))
-                }
+                onChange={(e) => setSplitWays(Math.max(1, Number(e.target.value) || 1))}
                 className="w-full px-2.5 py-2 rounded-xl border border-[#E7E1D6] bg-[#FAF8F4] font-extrabold text-[#16322B]"
               />
             </label>
           </div>
         </div>
 
-        {/* Live Result Card */}
         <div className="rounded-2xl bg-[#16322B] text-white p-4 space-y-2">
           <div className="flex items-center justify-between text-xs text-emerald-200 font-bold">
             <span className="inline-flex items-center gap-1">
@@ -699,10 +690,7 @@ export function TipFxModal({ open, onClose, state }) {
         </div>
 
         <div className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-[11px] text-amber-950 font-semibold">
-          <strong>Scotland Pro Tip:</strong> Always check the bottom of your
-          restaurant bill for an optional <strong>12.5% Service Charge</strong>{' '}
-          before adding a tip—and always tap <strong>Pay in GBP (£)</strong> on
-          card terminals to skip poor USD conversion markups!
+          <strong>{region.countryName} Pro Tip:</strong> {region.tippingProTip}
         </div>
       </div>
     </ModalShell>
@@ -712,9 +700,14 @@ export function TipFxModal({ open, onClose, state }) {
 // ----------------------------------------------------------------------------
 // 5. "WE HAVE 45 FREE MINS" SERENDIPITY GEM PICKER MODAL
 // ----------------------------------------------------------------------------
-export function SerendipityModal({ open, onClose, day, currency, onAddGem }) {
+export function SerendipityModal({ open, onClose, day, state, currency, onAddGem }) {
   if (!day) return null;
-  const gems = SERENDIPITY_GEMS[day.city] || SERENDIPITY_GEMS.Edinburgh;
+  const pack = getDestinationPack(state?.destinationId || 'scotland');
+  const region = getRegionProfile(state);
+  const gems =
+    pack.serendipityGems?.[day.city] ||
+    pack.serendipityGems?.[region.defaultCity] ||
+    [];
 
   return (
     <ModalShell
@@ -736,18 +729,13 @@ export function SerendipityModal({ open, onClose, day, currency, onAddGem }) {
                   {gem.category}
                 </span>
                 <span className="text-[11px] font-bold text-[#6B726E] inline-flex items-center gap-1">
-                  <Clock className="h-3 w-3" /> {gem.walkMins}m away ·{' '}
-                  {gem.durationMins}m visit
+                  <Clock className="h-3 w-3" /> {gem.walkMins}m away · {gem.durationMins}m visit
                 </span>
                 <span className="text-[11px] font-extrabold text-emerald-800">
-                  {gem.costUSD > 0
-                    ? formatMoney(gem.costUSD, currency)
-                    : 'Free'}
+                  {gem.costUSD > 0 ? formatMoney(gem.costUSD, currency) : 'Free'}
                 </span>
               </div>
-              <h4 className="text-sm font-extrabold text-[#16322B]">
-                {gem.name}
-              </h4>
+              <h4 className="text-sm font-extrabold text-[#16322B]">{gem.name}</h4>
               <p className="text-xs text-[#6B726E]">{gem.note}</p>
             </div>
             <button
@@ -769,23 +757,23 @@ export function SerendipityModal({ open, onClose, day, currency, onAddGem }) {
 }
 
 // ----------------------------------------------------------------------------
-// 6. POST-TRIP MEMORY JOURNAL & SHAREABLE "TRIP WRAPPED" RECAP CARD
+// 6. POST-TRIP MEMORY JOURNAL & SHAREABLE "ROAMLY TRIP WRAPPED" RECAP CARD
 // ----------------------------------------------------------------------------
 export function TripWrappedModal({ open, onClose, state }) {
   const [copied, setCopied] = useState(false);
   const budget = useMemo(() => computeTripBudget(state), [state]);
+  const region = getRegionProfile(state);
 
   const stats = useMemo(() => {
     const citiesCount = (state.cities || []).filter((c) => c.nights > 0).length;
     const totalStops = (state.days || []).reduce(
-      (sum, d) =>
-        sum + (d.stops || []).filter((s) => !s.skipped && !s.anchor).length,
+      (sum, d) => sum + (d.stops || []).filter((s) => !s.skipped && !s.anchor).length,
       0
     );
     const memoriesList = Object.entries(state.memories || {})
       .map(([stopId, mem]) => {
         let title = 'Memorable Stop';
-        let city = 'Scotland';
+        let city = region.countryName;
         for (const d of state.days || []) {
           const found = (d.stops || []).find((s) => s.id === stopId);
           if (found) {
@@ -801,18 +789,16 @@ export function TripWrappedModal({ open, onClose, state }) {
     return {
       citiesCount,
       totalStops,
-      milesDriven: 487,
+      milesDriven: citiesCount > 1 ? 487 : 45,
       memoriesList,
     };
-  }, [state]);
+  }, [state, region.countryName]);
 
   const handleCopyRecap = () => {
     const topMem = stats.memoriesList[0];
-    const summary = `✨ ${state.tripTitle} — Roamly Wrapped\n📅 ${
-      state.days.length
-    } Days · ${stats.citiesCount} Regions · ~${stats.milesDriven} mi driven · ${
-      stats.totalStops
-    } curated stops\n🏆 Points Redeemed: ${budget.totalPointsBurned.toLocaleString()} pts (saved ${formatMoney(
+    const summary = `✨ ${state.tripTitle} — Roamly Trip Wrapped\n📅 ${state.days.length} Days · ${
+      stats.citiesCount
+    } Regions · ~${stats.milesDriven} mi · ${stats.totalStops} stops\n🏆 Points Redeemed: ${budget.totalPointsBurned.toLocaleString()} pts (saved ${formatMoney(
       budget.cashSavedByPointsUSD,
       state.currency
     )} + ${formatMoney(budget.totalPerkValueUSD, state.currency)} perks)\n${
@@ -836,7 +822,6 @@ export function TripWrappedModal({ open, onClose, state }) {
       maxWidth="max-w-2xl"
     >
       <div className="space-y-4">
-        {/* Shareable Gradient Hero Card */}
         <div className="rounded-2xl bg-gradient-to-br from-[#16322B] via-[#1E473D] to-[#C85A32] text-white p-5 sm:p-6 shadow-lg space-y-4">
           <div className="flex items-start justify-between gap-2">
             <div>
@@ -844,9 +829,7 @@ export function TripWrappedModal({ open, onClose, state }) {
                 <Sparkles className="h-3 w-3 text-amber-300" />
                 Roamly Trip Wrapped
               </div>
-              <h3 className="text-xl sm:text-2xl font-black mt-2">
-                {state.tripTitle}
-              </h3>
+              <h3 className="text-xl sm:text-2xl font-black mt-2">{state.tripTitle}</h3>
               <p className="text-xs text-emerald-100 mt-0.5">
                 {formatDateShort(state.startDate)} ·{' '}
                 {(state.travelers || []).map((t) => t.name).join(' & ')}
@@ -857,32 +840,21 @@ export function TripWrappedModal({ open, onClose, state }) {
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
             <div className="rounded-xl bg-white/10 backdrop-blur-xs p-3">
-              <div className="text-[10px] uppercase font-bold text-emerald-200">
-                Miles Driven
-              </div>
+              <div className="text-[10px] uppercase font-bold text-emerald-200">Est. Miles</div>
               <div className="text-lg font-black">{stats.milesDriven} mi</div>
             </div>
             <div className="rounded-xl bg-white/10 backdrop-blur-xs p-3">
-              <div className="text-[10px] uppercase font-bold text-emerald-200">
-                Stops Explored
-              </div>
+              <div className="text-[10px] uppercase font-bold text-emerald-200">Stops Planned</div>
               <div className="text-lg font-black">{stats.totalStops}</div>
             </div>
             <div className="rounded-xl bg-white/10 backdrop-blur-xs p-3">
-              <div className="text-[10px] uppercase font-bold text-emerald-200">
-                Cash Saved
-              </div>
+              <div className="text-[10px] uppercase font-bold text-emerald-200">Cash Saved</div>
               <div className="text-lg font-black">
-                {formatMoney(
-                  budget.cashSavedByPointsUSD + budget.totalPerkValueUSD,
-                  state.currency
-                )}
+                {formatMoney(budget.cashSavedByPointsUSD + budget.totalPerkValueUSD, state.currency)}
               </div>
             </div>
             <div className="rounded-xl bg-white/10 backdrop-blur-xs p-3">
-              <div className="text-[10px] uppercase font-bold text-emerald-200">
-                Est. Cash Total
-              </div>
+              <div className="text-[10px] uppercase font-bold text-emerald-200">Est. Cash Total</div>
               <div className="text-lg font-black">
                 {formatMoney(budget.totalEstimatedCashUSD, state.currency)}
               </div>
@@ -890,15 +862,14 @@ export function TripWrappedModal({ open, onClose, state }) {
           </div>
         </div>
 
-        {/* Saved Memory Journal Entries */}
         <div className="rounded-2xl bg-white border border-[#E7E1D6] p-4 space-y-2.5">
           <div className="text-xs font-extrabold text-[#16322B]">
             Top-Rated Memories & Highlights ({stats.memoriesList.length})
           </div>
           {stats.memoriesList.length === 0 ? (
             <p className="text-xs text-[#6B726E]">
-              Rate any stop inside your Itinerary tab (open Controls → Memory
-              Journal) to fill your Trip Wrapped card!
+              Rate any stop inside your Itinerary tab (open Controls → Memory Journal) to fill your
+              Trip Wrapped card!
             </p>
           ) : (
             <div className="space-y-2">
@@ -910,9 +881,7 @@ export function TripWrappedModal({ open, onClose, state }) {
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-extrabold text-[#16322B]">
                       {m.title}{' '}
-                      <span className="font-semibold text-[#6B726E]">
-                        · {m.city}
-                      </span>
+                      <span className="font-semibold text-[#6B726E]">· {m.city}</span>
                     </span>
                     <span className="inline-flex items-center gap-0.5 text-amber-500">
                       {Array.from({ length: m.rating || 5 }).map((_, i) => (
@@ -920,9 +889,7 @@ export function TripWrappedModal({ open, onClose, state }) {
                       ))}
                     </span>
                   </div>
-                  {m.note && (
-                    <p className="text-xs text-[#6B726E] italic">"{m.note}"</p>
-                  )}
+                  {m.note && <p className="text-xs text-[#6B726E] italic">"{m.note}"</p>}
                 </div>
               ))}
             </div>
@@ -945,8 +912,7 @@ export function TripWrappedModal({ open, onClose, state }) {
           >
             {copied ? (
               <>
-                <Check className="h-3.5 w-3.5 text-emerald-400" /> Copied
-                Shareable Summary!
+                <Check className="h-3.5 w-3.5 text-emerald-400" /> Copied Shareable Summary!
               </>
             ) : (
               <>

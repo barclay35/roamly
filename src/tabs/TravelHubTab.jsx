@@ -1,7 +1,7 @@
 // ============================================================================
-// Roamly v35.3 — Clean, Vote-Free Travel Hub Tab
-// 55+ Connected Sites, Hotels & Points (with 6-Add-On Intel), Private & Group
-// Tours, Smart Packing & Bag Sorter (TSA/UK Alerts) & Arrival/Lounges/Delay
+// Roamly v35.6 — Upgraded Travel Hub Tab
+// Adds "Hide Packed" & "Reset Checks" on Smart Packing, Custom Stay/Airbnb
+// Support via Destination Pack Adapter & Region-Aware Lounges
 // File: src/tabs/TravelHubTab.jsx
 // ============================================================================
 
@@ -32,18 +32,22 @@ import {
   Luggage,
   Briefcase,
   AlertTriangle,
+  EyeOff,
+  RotateCcw,
 } from 'lucide-react';
 import { formatMoney, formatTime12, formatDateShort } from '../utils/formatters';
-import { HOTELS, TOURS_CATALOG } from '../data/catalog';
 import { PARTNER_CATEGORIES } from '../data/partners';
 import { HUBS_BY_ID, TRANSPORT_HUBS } from '../data/hubs';
-import { AIRPORT_LOUNGES, HOTEL_EXTRA_META } from '../data/ultimateData';
+import {
+  getDestinationPack,
+  getAllHotels,
+} from '../data/destinationPacks';
 import { computeHotelLoyalty } from '../engines/loyaltyBudget';
 import { buildSmartPackingAndCountdown } from '../engines/scheduleEngine';
 
 const HUB_SUBTABS = [
   { id: 'accounts', label: '55+ Connected Sites', icon: Link2 },
-  { id: 'hotels', label: 'Hotels & Points', icon: Hotel },
+  { id: 'hotels', label: 'Stays & Points', icon: Hotel },
   { id: 'tours', label: 'Private & Group Tours', icon: Sparkles },
   { id: 'packing', label: 'Smart Packing & Bags', icon: Backpack },
   { id: 'flights', label: 'Arrival, Lounges & Delay', icon: Plane },
@@ -51,7 +55,6 @@ const HUB_SUBTABS = [
 
 const BAG_TYPES = ['Personal Item', 'Carry-On', 'Checked'];
 
-// Smart default bag assignment per packing item
 const getDefaultBagForItem = (item) => {
   const txt = `${item.id} ${item.label} ${item.cat}`.toLowerCase();
   if (
@@ -83,7 +86,6 @@ const getDefaultBagForItem = (item) => {
   return 'Checked';
 };
 
-// TSA / UK CAA safety check if a restricted item is assigned to Checked luggage
 const getBagComplianceWarning = (item, bag) => {
   const txt = `${item.id} ${item.label}`.toLowerCase();
   if (bag === 'Checked') {
@@ -125,6 +127,11 @@ export default function TravelHubTab({
   const [tourFilter, setTourFilter] = useState('All');
   const [newPackLabel, setNewPackLabel] = useState('');
   const [bagFilter, setBagFilter] = useState('All');
+  const [hidePacked, setHidePacked] = useState(false);
+
+  const pack = getDestinationPack(state.destinationId || 'scotland');
+  const allHotels = useMemo(() => getAllHotels(state), [state]);
+  const toursCatalog = pack.tours || [];
 
   const care = state.careAddOns || {};
   const infantOn = Boolean(care.infant?.enabled);
@@ -166,9 +173,10 @@ export default function TravelHubTab({
       packingItems.map((item) => {
         const bag = state.packingBags?.[item.id] || getDefaultBagForItem(item);
         const warning = getBagComplianceWarning(item, bag);
-        return { ...item, bag, warning };
+        const checked = Boolean(state.packingChecked?.[item.id]);
+        return { ...item, bag, warning, checked };
       }),
-    [packingItems, state.packingBags]
+    [packingItems, state.packingBags, state.packingChecked]
   );
 
   const bagCounts = useMemo(() => {
@@ -186,8 +194,12 @@ export default function TravelHubTab({
 
   const visiblePacking = useMemo(
     () =>
-      enrichedPacking.filter((it) => bagFilter === 'All' || it.bag === bagFilter),
-    [enrichedPacking, bagFilter]
+      enrichedPacking.filter((it) => {
+        if (bagFilter !== 'All' && it.bag !== bagFilter) return false;
+        if (hidePacked && it.checked) return false;
+        return true;
+      }),
+    [enrichedPacking, bagFilter, hidePacked]
   );
 
   const packingByCat = useMemo(() => {
@@ -199,13 +211,13 @@ export default function TravelHubTab({
     return Object.entries(map);
   }, [visiblePacking]);
 
-  const packedCount = packingItems.filter((item) => state.packingChecked?.[item.id]).length;
+  const packedCount = enrichedPacking.filter((item) => item.checked).length;
   const arrivalHubInfo = HUBS_BY_ID[state.arrivalHub.hubId] || TRANSPORT_HUBS[0];
   const departureHubInfo = HUBS_BY_ID[state.departureHub.hubId] || TRANSPORT_HUBS[0];
 
   const matchedLounges = (
-    AIRPORT_LOUNGES[state.departureHub.hubId] ||
-    AIRPORT_LOUNGES.edi ||
+    pack.airportLounges?.[state.departureHub.hubId] ||
+    pack.airportLounges?.edi ||
     []
   ).map((l) => ({
     ...l,
@@ -363,30 +375,49 @@ export default function TravelHubTab({
         </div>
       )}
 
-      {/* SUB-TAB 2: HOTELS & POINTS VALUE OPTIMIZER (Vote-Free) */}
+      {/* SUB-TAB 2: STAYS, CUSTOM AIRBNBs & POINTS VALUE OPTIMIZER */}
       {hubSubTab === 'hotels' && (
         <div className="space-y-4">
-          <div className="rounded-2xl bg-white border border-[#E7E1D6] p-4 shadow-sm">
-            <h3 className="text-base font-extrabold text-[#16322B]">
-              Hotels & Points Value Optimizer (Cash vs. Points)
-            </h3>
-            <p className="text-xs text-[#6B726E] mt-0.5">
-              Compare nightly cash vs. points redemptions, live cents-per-point (¢/pt) ratings,
-              and stacked Elite / Chase & Amex Fine Hotels & Resorts perks.
-            </p>
+          <div className="rounded-2xl bg-white border border-[#E7E1D6] p-4 shadow-sm flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-base font-extrabold text-[#16322B]">
+                Stays, Custom Airbnbs & Points Value Optimizer
+              </h3>
+              <p className="text-xs text-[#6B726E] mt-0.5">
+                Compare nightly cash vs. points redemptions, or add your own Airbnb/B&B from the
+                Trip tab!
+              </p>
+            </div>
+            {state.cities.find((c) => c.nights > 0) && (
+              <button
+                type="button"
+                onClick={() =>
+                  actions.openHotelSwap(state.cities.find((c) => c.nights > 0).id)
+                }
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#16322B] text-white text-xs font-extrabold"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Add Custom Airbnb / Stay
+              </button>
+            )}
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
-            {HOTELS.map((hotel) => {
+            {allHotels.map((hotel) => {
               const assignedCity = state.cities.find(
                 (c) => c.nights > 0 && c.hotelId === hotel.id
               );
               const matchingCity =
                 assignedCity ||
-                state.cities.find((c) => c.nights > 0 && c.name === hotel.city);
+                state.cities.find(
+                  (c) =>
+                    c.nights > 0 &&
+                    (c.city || c.name).toLowerCase() === (hotel.city || '').toLowerCase()
+                );
               const nights = matchingCity?.nights || 2;
               const loyalty = computeHotelLoyalty(hotel, nights, connectedMap);
-              const extra = HOTEL_EXTRA_META[hotel.id];
+              const extra = pack.hotelExtraMeta?.[hotel.id] || hotel;
+              const canUsePoints = loyalty.totalPoints > 0;
 
               return (
                 <div
@@ -403,6 +434,11 @@ export default function TravelHubTab({
                         <span className="px-2 py-0.5 rounded-full bg-[#16322B] text-white text-[10px] font-extrabold">
                           {hotel.city}
                         </span>
+                        {hotel.isCustom && (
+                          <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-950 text-[10px] font-extrabold">
+                            Custom · {hotel.loyaltyProgram}
+                          </span>
+                        )}
                         {assignedCity && (
                           <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900 text-[10px] font-extrabold">
                             Selected for Trip ✓
@@ -410,7 +446,7 @@ export default function TravelHubTab({
                         )}
                         <span className="inline-flex items-center gap-0.5 text-[11px] font-bold text-amber-700">
                           <Star className="h-3 w-3 fill-amber-400 text-amber-500" />
-                          {hotel.rating}
+                          {hotel.rating || 4.8}
                         </span>
                       </div>
                       <h4 className="text-sm font-extrabold text-[#16322B] mt-1">{hotel.name}</h4>
@@ -418,7 +454,7 @@ export default function TravelHubTab({
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className={`grid ${canUsePoints ? 'grid-cols-2' : 'grid-cols-1'} gap-2`}>
                     <div className="rounded-xl bg-[#FAF8F4] border border-[#E7E1D6] p-2.5">
                       <div className="text-[10px] font-bold uppercase text-[#6B726E]">
                         Cash Rate ({nights} nt)
@@ -430,32 +466,44 @@ export default function TravelHubTab({
                         {formatMoney(hotel.nightlyUSD, state.currency)}/night
                       </div>
                     </div>
-                    <div className="rounded-xl bg-amber-50/70 border border-amber-200 p-2.5">
-                      <div className="text-[10px] font-bold uppercase text-amber-900">
-                        Points ({loyalty.cpp}¢/pt)
+                    {canUsePoints && (
+                      <div className="rounded-xl bg-amber-50/70 border border-amber-200 p-2.5">
+                        <div className="text-[10px] font-bold uppercase text-amber-900">
+                          Points ({loyalty.cpp}¢/pt)
+                        </div>
+                        <div className="text-sm font-extrabold text-amber-950">
+                          {loyalty.totalPoints.toLocaleString()} pts
+                        </div>
+                        <div className="text-[11px] font-bold text-amber-800">
+                          {loyalty.verdict}
+                        </div>
                       </div>
-                      <div className="text-sm font-extrabold text-amber-950">
-                        {loyalty.totalPoints.toLocaleString()} pts
-                      </div>
-                      <div className="text-[11px] font-bold text-amber-800">{loyalty.verdict}</div>
-                    </div>
+                    )}
                   </div>
 
-                  <div className="rounded-xl bg-white border border-[#E7E1D6] p-2.5 space-y-1">
-                    <div className="flex items-center justify-between text-[11px] font-extrabold text-emerald-900">
-                      <span className="inline-flex items-center gap-1">
-                        <Award className="h-3.5 w-3.5 text-emerald-600" />
-                        {hotel.loyaltyProgram}{' '}
-                        {loyalty.isConnected ? '(Linked ✓)' : '(Link to unlock)'}
-                      </span>
-                      <span>+{formatMoney(hotel.perkValueUSD, state.currency)} value</span>
+                  {(hotel.elitePerks || []).length > 0 && (
+                    <div className="rounded-xl bg-white border border-[#E7E1D6] p-2.5 space-y-1">
+                      <div className="flex items-center justify-between text-[11px] font-extrabold text-emerald-900">
+                        <span className="inline-flex items-center gap-1">
+                          <Award className="h-3.5 w-3.5 text-emerald-600" />
+                          {hotel.loyaltyProgram}{' '}
+                          {canUsePoints
+                            ? loyalty.isConnected
+                              ? '(Linked ✓)'
+                              : '(Link to unlock)'
+                            : ''}
+                        </span>
+                        {hotel.perkValueUSD > 0 && (
+                          <span>+{formatMoney(hotel.perkValueUSD, state.currency)} value</span>
+                        )}
+                      </div>
+                      <ul className="text-[11px] text-[#6B726E] list-disc pl-4 space-y-0.5">
+                        {hotel.elitePerks.map((perk, idx) => (
+                          <li key={idx}>{perk}</li>
+                        ))}
+                      </ul>
                     </div>
-                    <ul className="text-[11px] text-[#6B726E] list-disc pl-4 space-y-0.5">
-                      {hotel.elitePerks.map((perk, idx) => (
-                        <li key={idx}>{perk}</li>
-                      ))}
-                    </ul>
-                  </div>
+                  )}
 
                   {mobilityOn && hotel.accessibleReady && (
                     <div className="text-[11px] text-sky-950 bg-sky-50 border border-sky-200 rounded-lg px-2.5 py-1.5 flex items-start gap-1.5">
@@ -495,19 +543,25 @@ export default function TravelHubTab({
 
                   <div className="flex flex-wrap items-center gap-2 pt-1">
                     {assignedCity ? (
-                      <button
-                        type="button"
-                        onClick={() => actions.toggleCityPayMode(assignedCity.id)}
-                        className={`px-3 py-1.5 rounded-xl text-xs font-extrabold border ${
-                          assignedCity.payMode === 'points'
-                            ? 'bg-[#16322B] text-white border-[#16322B]'
-                            : 'bg-white text-[#16322B] border-[#E7E1D6]'
-                        }`}
-                      >
-                        {assignedCity.payMode === 'points'
-                          ? 'Mode: Points Redemption ✓'
-                          : 'Mode: Cash (Switch to Points)'}
-                      </button>
+                      canUsePoints ? (
+                        <button
+                          type="button"
+                          onClick={() => actions.toggleCityPayMode(assignedCity.id)}
+                          className={`px-3 py-1.5 rounded-xl text-xs font-extrabold border ${
+                            assignedCity.payMode === 'points'
+                              ? 'bg-[#16322B] text-white border-[#16322B]'
+                              : 'bg-white text-[#16322B] border-[#E7E1D6]'
+                          }`}
+                        >
+                          {assignedCity.payMode === 'points'
+                            ? 'Mode: Points Redemption ✓'
+                            : 'Mode: Cash (Switch to Points)'}
+                        </button>
+                      ) : (
+                        <span className="px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-extrabold text-emerald-900">
+                          Assigned to {assignedCity.name} ✓
+                        </span>
+                      )
                     ) : (
                       matchingCity && (
                         <button
@@ -541,7 +595,7 @@ export default function TravelHubTab({
         </div>
       )}
 
-      {/* SUB-TAB 3: PRIVATE EXPERIENCES & GROUP TOURS (Vote-Free) */}
+      {/* SUB-TAB 3: PRIVATE EXPERIENCES & GROUP TOURS */}
       {hubSubTab === 'tours' && (
         <div className="space-y-4">
           <div className="rounded-2xl bg-white border border-[#E7E1D6] p-4 shadow-sm flex flex-wrap items-center justify-between gap-3">
@@ -573,8 +627,9 @@ export default function TravelHubTab({
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-            {TOURS_CATALOG.filter((t) => tourFilter === 'All' || t.type === tourFilter).map(
-              (tour) => {
+            {toursCatalog
+              .filter((t) => tourFilter === 'All' || t.type === tourFilter)
+              .map((tour) => {
                 const inQueue = bookingQueue.some((q) => q.id === tour.id);
                 return (
                   <div
@@ -644,17 +699,16 @@ export default function TravelHubTab({
                     </div>
                   </div>
                 );
-              }
-            )}
+              })}
           </div>
         </div>
       )}
 
-      {/* SUB-TAB 4: SMART PACKING, CARRY-ON vs. CHECKED BAG SORTER & COUNTDOWN */}
+      {/* SUB-TAB 4: SMART PACKING, BAG SORTER + "HIDE PACKED" & "RESET CHECKS" */}
       {hubSubTab === 'packing' && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           <div className="rounded-2xl bg-white border border-[#E7E1D6] p-4 shadow-sm space-y-4">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-start justify-between gap-2">
               <div>
                 <h3 className="text-base font-extrabold text-[#16322B] flex items-center gap-1.5">
                   <Luggage className="h-4 w-4 text-[#C85A32]" />
@@ -665,9 +719,35 @@ export default function TravelHubTab({
                   <strong>{activeAddOnCount} Care Add-On(s)</strong> active.
                 </p>
               </div>
-              <span className="shrink-0 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-xs font-extrabold text-emerald-900">
-                {packedCount}/{packingItems.length} Packed
-              </span>
+              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                <span className="px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-xs font-extrabold text-emerald-900">
+                  {packedCount}/{packingItems.length} Packed
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setHidePacked((v) => !v)}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full border text-[11px] font-extrabold transition ${
+                    hidePacked
+                      ? 'bg-[#16322B] text-white border-[#16322B]'
+                      : 'bg-[#FAF8F4] text-[#16322B] border-[#E7E1D6]'
+                  }`}
+                  title="Hide items already checked off"
+                >
+                  <EyeOff className="h-3 w-3" />
+                  {hidePacked ? 'Showing Unpacked' : 'Hide Packed'}
+                </button>
+                {packedCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => actions.resetPackingChecks?.()}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-full border border-[#E7E1D6] bg-white hover:border-rose-300 hover:text-rose-700 text-[11px] font-bold text-[#6B726E]"
+                    title="Uncheck all packing items"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    Reset
+                  </button>
+                )}
+              </div>
             </div>
 
             {/* Bag Filter Chips with Live Counts */}
@@ -715,14 +795,14 @@ export default function TravelHubTab({
                 <span>UK & TSA Carry-On Compliance Tips:</span>
               </div>
               <p className="text-sky-900">
-                Keep <strong>Passports, UK ETA & Prescription Meds</strong> in your Personal Item;
-                keep <strong>Lithium/Drone LiPo Batteries & Power Banks</strong> in Carry-On (never
-                checked!); EDI Airport allows up to 2L liquids in new 3D CT scanners, but keep
-                return-flight toiletries ≤100ml just in case.
+                Keep <strong>Passports, Entry Docs & Prescription Meds</strong> in your Personal
+                Item; keep <strong>Lithium/Drone LiPo Batteries & Power Banks</strong> in Carry-On
+                (never checked!); EDI Airport allows up to 2L liquids in new 3D CT scanners, but
+                keep return-flight toiletries ≤100ml just in case.
               </p>
             </div>
 
-            {/* Active Safety Warning Alert if User Moves Battery/Meds into Checked */}
+            {/* Active Safety Warning Alert */}
             {bagWarnings.length > 0 && (
               <div className="rounded-xl bg-rose-50 border border-rose-300 p-3 space-y-2">
                 <div className="text-xs font-extrabold text-rose-900 flex items-center gap-1.5">
@@ -776,21 +856,38 @@ export default function TravelHubTab({
               </button>
             </form>
 
-            <div className="space-y-3">
-              {packingByCat.map(([cat, items]) => (
-                <div key={cat} className="space-y-1.5">
-                  <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#C85A32]">
-                    {cat}
-                  </div>
-                  {items.map((item) => {
-                    const checked = Boolean(state.packingChecked?.[item.id]);
-                    return (
+            {packingByCat.length === 0 ? (
+              <div className="rounded-xl bg-emerald-50/70 border border-emerald-200 p-5 text-center space-y-1.5">
+                <CheckCircle2 className="h-6 w-6 text-emerald-600 mx-auto" />
+                <div className="text-xs font-extrabold text-emerald-950">
+                  {hidePacked
+                    ? 'Everything in this bag filter is packed!'
+                    : 'No items in this bag compartment yet.'}
+                </div>
+                {hidePacked && (
+                  <button
+                    type="button"
+                    onClick={() => setHidePacked(false)}
+                    className="text-[11px] font-extrabold text-emerald-800 underline"
+                  >
+                    Show all packed items
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {packingByCat.map(([cat, items]) => (
+                  <div key={cat} className="space-y-1.5">
+                    <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#C85A32]">
+                      {cat}
+                    </div>
+                    {items.map((item) => (
                       <div
                         key={item.id}
                         className={`flex flex-wrap items-start justify-between gap-2 p-2.5 rounded-xl border transition ${
                           item.warning
                             ? 'bg-rose-50/70 border-rose-300'
-                            : checked
+                            : item.checked
                             ? 'bg-emerald-50/50 border-emerald-200'
                             : 'bg-[#FAF8F4]/70 border-[#E7E1D6]'
                         }`}
@@ -798,14 +895,14 @@ export default function TravelHubTab({
                         <label className="flex items-start gap-2.5 cursor-pointer flex-1 min-w-[180px]">
                           <input
                             type="checkbox"
-                            checked={checked}
+                            checked={item.checked}
                             onChange={() => actions.togglePackingItem(item.id)}
                             className="mt-0.5 rounded accent-[#16322B]"
                           />
                           <div>
                             <div
                               className={`text-xs font-bold ${
-                                checked ? 'line-through text-[#6B726E]' : 'text-[#16322B]'
+                                item.checked ? 'line-through text-[#6B726E]' : 'text-[#16322B]'
                               }`}
                             >
                               {item.label}
@@ -844,11 +941,11 @@ export default function TravelHubTab({
                           )}
                         </div>
                       </div>
-                    );
-                  })}
-                </div>
-              ))}
-            </div>
+                    ))}
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="rounded-2xl bg-white border border-[#E7E1D6] p-4 shadow-sm space-y-3">
@@ -859,7 +956,8 @@ export default function TravelHubTab({
               </h3>
               <p className="text-xs text-[#6B726E] mt-0.5">
                 Calculated backwards from your <strong>{formatDateShort(state.startDate)}</strong>{' '}
-                departure so you never miss UK ETA, 60-day dining releases, or Add-On deadlines.
+                departure so you never miss entry permits, 60-day dining releases, or Add-On
+                deadlines.
               </p>
             </div>
 
@@ -933,7 +1031,7 @@ export default function TravelHubTab({
                 Travel Day Protection & Zero-Signal Safety
               </h4>
               <p className="text-xs text-[#6B726E]">
-                Calculate UK261/EU261 cash delay claims or download your offline Highlands SOS sheet.
+                Calculate UK261/EU261 cash delay claims or download your offline SOS pocket sheet.
               </p>
             </div>
             <div className="flex flex-wrap gap-2">

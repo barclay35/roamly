@@ -1,6 +1,6 @@
 // ============================================================================
-// Roamly v35.5 — Real Zoomable Street / Topo / Satellite Map (Leaflet +
-// OpenStreetMap, Zero API Keys) + Custom Stop Area Pins + Offline SVG Fallback
+// Roamly v35.6 — Real Zoomable Street / Topo / Satellite Map (Leaflet +
+// OpenStreetMap) + Self-Contained City/Custom-Hotel Coords + Touch Pin Hint
 // File: src/components/InteractiveMap.jsx
 // ============================================================================
 
@@ -17,10 +17,13 @@ import {
 import { formatTime12, sortByStartMins } from '../utils/formatters';
 import {
   VENUES_BY_ID,
-  HOTELS_BY_ID,
   LOCATION_COORDS,
   DRIVING_LEGS,
 } from '../data/catalog';
+import {
+  getHotelById,
+  getRegionProfile,
+} from '../data/destinationPacks';
 import { HUBS_BY_ID, TRANSPORT_HUBS } from '../data/hubs';
 
 const CATEGORY_COLORS = {
@@ -87,8 +90,32 @@ const loadLeaflet = () => {
   return leafletPromise;
 };
 
+const resolveCityCoord = (cityObj, state) => {
+  if (
+    cityObj?.coords &&
+    typeof cityObj.coords.lat === 'number' &&
+    typeof cityObj.coords.lng === 'number'
+  ) {
+    return cityObj.coords;
+  }
+  const hotel = getHotelById(cityObj?.hotelId, state);
+  if (
+    hotel?.coords &&
+    typeof hotel.coords.lat === 'number' &&
+    typeof hotel.coords.lng === 'number'
+  ) {
+    return hotel.coords;
+  }
+  const cityName = cityObj?.city || cityObj?.name;
+  return (
+    LOCATION_COORDS[cityObj?.hotelId] ||
+    LOCATION_COORDS[cityName] ||
+    getRegionProfile(state).defaultCoords ||
+    LOCATION_COORDS.Edinburgh
+  );
+};
+
 const resolveStopCoord = (stop, day, state) => {
-  // v35.5: Honor custom Scotland neighborhood coordinates picked in Custom Stop modal
   if (
     stop.customCoords &&
     typeof stop.customCoords.lat === 'number' &&
@@ -105,20 +132,23 @@ const resolveStopCoord = (stop, day, state) => {
   if (stop.anchor === 'departure') {
     return LOCATION_COORDS[state.departureHub?.hubId] || LOCATION_COORDS.edi;
   }
+  const cityObj = (state.cities || []).find((c) => c.id === day.cityId);
   if (
     stop.anchor === 'luggage' ||
     stop.anchor === 'checkin' ||
     stop.anchor === 'nap' ||
     stop.anchor === 'rest'
   ) {
-    const cityObj = (state.cities || []).find((c) => c.id === day.cityId);
+    const hotel = getHotelById(cityObj?.hotelId, state);
+    if (hotel?.coords && typeof hotel.coords.lat === 'number') {
+      return hotel.coords;
+    }
     return (
       LOCATION_COORDS[cityObj?.hotelId] ||
-      LOCATION_COORDS[day.city] ||
-      LOCATION_COORDS.Edinburgh
+      resolveCityCoord(cityObj || { name: day.city }, state)
     );
   }
-  return LOCATION_COORDS[day.city] || LOCATION_COORDS.Edinburgh;
+  return resolveCityCoord(cityObj || { name: day.city }, state);
 };
 
 const projectPointsSvg = (points, width = 640, height = 310, pad = 44) => {
@@ -164,8 +194,8 @@ export default function InteractiveMap({
   onSelectPin,
 }) {
   const [selectedPinId, setSelectedPinId] = useState(null);
-  const [mapEngine, setMapEngine] = useState('leaflet'); // 'leaflet' | 'svg'
-  const [tileStyle, setTileStyle] = useState('streets'); // 'streets' | 'topo' | 'satellite'
+  const [mapEngine, setMapEngine] = useState('leaflet');
+  const [tileStyle, setTileStyle] = useState('streets');
   const [leafletReady, setLeafletReady] = useState(
     typeof window !== 'undefined' && Boolean(window.L)
   );
@@ -176,7 +206,8 @@ export default function InteractiveMap({
   const tileLayerRef = useRef(null);
   const overlayGroupRef = useRef(null);
 
-  const countrySuffix = state.countryContext ? `, ${state.countryContext}` : ', Scotland';
+  const region = getRegionProfile(state);
+  const countrySuffix = region.countryName ? `, ${region.countryName}` : '';
 
   useEffect(() => {
     if (leafletReady || mapEngine !== 'leaflet') return;
@@ -201,11 +232,8 @@ export default function InteractiveMap({
       const pts = [];
       (state.cities || []).forEach((c, idx) => {
         const cityName = c.city || c.name;
-        const coord =
-          LOCATION_COORDS[c.hotelId] ||
-          LOCATION_COORDS[cityName] ||
-          LOCATION_COORDS.Edinburgh;
-        const hotel = HOTELS_BY_ID[c.hotelId];
+        const coord = resolveCityCoord(c, state);
+        const hotel = getHotelById(c.hotelId, state);
         pts.push({
           id: c.id,
           label: `${idx + 1}`,
@@ -271,18 +299,22 @@ export default function InteractiveMap({
     });
 
     const cityObj = (state.cities || []).find((c) => c.id === day.cityId);
-    const hotel = HOTELS_BY_ID[cityObj?.hotelId];
-    if (hotel && LOCATION_COORDS[hotel.id]) {
+    const hotel = getHotelById(cityObj?.hotelId, state);
+    if (hotel) {
+      const hotelCoord =
+        (hotel.coords && typeof hotel.coords.lat === 'number' && hotel.coords) ||
+        LOCATION_COORDS[hotel.id] ||
+        resolveCityCoord(cityObj || { name: day.city }, state);
       pts.push({
         id: `hotel_base_${hotel.id}`,
         label: 'H',
-        title: `Base Hotel: ${hotel.name}`,
-        subtitle: `${hotel.neighborhood} · Home Base`,
+        title: `Base Stay: ${hotel.name}`,
+        subtitle: `${hotel.neighborhood || day.city} · Home Base`,
         category: 'Anchor',
-        lat: LOCATION_COORDS[hotel.id].lat,
-        lng: LOCATION_COORDS[hotel.id].lng,
+        lat: hotelCoord.lat,
+        lng: hotelCoord.lng,
         isMainRoute: false,
-        query: `${hotel.name}, ${hotel.city}${countrySuffix}`,
+        query: `${hotel.name}, ${hotel.city || day.city}${countrySuffix}`,
       });
     }
     return pts;
@@ -298,10 +330,11 @@ export default function InteractiveMap({
       mapRef.current.remove();
       mapRef.current = null;
     }
+    const def = region.defaultCoords || { lat: 56.7, lng: -4.4 };
     const map = L.map(containerRef.current, {
       zoomControl: true,
       scrollWheelZoom: false,
-    }).setView([56.7, -4.4], 7);
+    }).setView([def.lat, def.lng], 7);
 
     mapRef.current = map;
     overlayGroupRef.current = L.layerGroup().addTo(map);
@@ -400,7 +433,7 @@ export default function InteractiveMap({
   const googleRouteUrl = useMemo(() => {
     const mainStops = rawPoints.filter((p) => p.isMainRoute);
     if (mainStops.length < 2) {
-      const q = mainStops[0]?.query || 'Edinburgh, Scotland';
+      const q = mainStops[0]?.query || `${region.defaultCity}${countrySuffix}`;
       return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}`;
     }
     const origin = mainStops[0].query;
@@ -414,20 +447,25 @@ export default function InteractiveMap({
     )}&destination=${encodeURIComponent(destination)}${
       waypoints ? `&waypoints=${encodeURIComponent(waypoints)}` : ''
     }`;
-  }, [rawPoints]);
+  }, [rawPoints, region.defaultCity, countrySuffix]);
 
   const hubInfo = HUBS_BY_ID[state.arrivalHub?.hubId] || TRANSPORT_HUBS[0];
 
   return (
     <div className="rounded-2xl bg-white border border-[#E7E1D6] overflow-hidden shadow-sm">
       <div className="px-4 py-2.5 bg-[#FAF8F4] border-b border-[#E7E1D6] flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Compass className="h-4 w-4 text-[#C85A32]" />
           <span className="text-xs font-extrabold text-[#16322B]">
             {mode === 'route'
               ? `Live Zoomable Route Map (${hubInfo.code} Loop)`
               : `Day ${day?.dayNum} Zoomable Pin Map — ${day?.city}`}
           </span>
+          {mode === 'day' && (
+            <span className="hidden md:inline text-[10px] font-semibold text-[#6B726E]">
+              · Tap any numbered pin to focus & scroll to card
+            </span>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">

@@ -1,7 +1,6 @@
 // ============================================================================
-// Roamly v35.4 — Trip Overview Tab (AI Trip Loop Optimizer + Vote-Free)
-// Dynamic "+ Add Destination City" & Reorder Builder, 1-Click AI Optimize Route
-// with Miles/Mins Saved & Undo, Shareable Link, Spoken Pronunciation & Map
+// Roamly v35.6 — Trip Overview Tab (Custom Airbnb/B&B Stays, Self-Contained
+// City Coords, Destination Pack Adapter, AI Trip Loop Optimizer & Live Map)
 // File: src/tabs/TripTab.jsx
 // ============================================================================
 
@@ -53,15 +52,14 @@ import {
   toMins,
   fromMins,
 } from '../utils/formatters';
-import { HOTELS_BY_ID, VENUES_BY_ID, DRIVING_LEGS } from '../data/catalog';
+import { VENUES_BY_ID } from '../data/catalog';
 import { HUBS_BY_ID, TRANSPORT_HUBS } from '../data/hubs';
 import {
-  AIRPORT_LOUNGES,
-  LUGGAGE_SOLVERS,
-  DESTINATION_ETIQUETTE,
-  HOTEL_EXTRA_META,
-  EV_LEG_RANGE,
-} from '../data/ultimateData';
+  getDestinationPack,
+  getRegionProfile,
+  getAllHotels,
+  getHotelById,
+} from '../data/destinationPacks';
 import {
   SCOTLAND_ADDABLE_CITIES,
   SCOTTISH_PHRASEBOOK,
@@ -90,6 +88,9 @@ export default function TripTab({ state, actions }) {
   const [customCityName, setCustomCityName] = useState('');
   const [customCityNights, setCustomCityNights] = useState(1);
 
+  const pack = getDestinationPack(state.destinationId || 'scotland');
+  const region = getRegionProfile(state);
+
   const care = state.careAddOns || {};
   const infantOn = Boolean(care.infant?.enabled);
   const mobilityOn = Boolean(care.mobility?.enabled);
@@ -114,8 +115,8 @@ export default function TripTab({ state, actions }) {
   );
 
   const departureLounges = (
-    AIRPORT_LOUNGES[state.departureHub.hubId] ||
-    AIRPORT_LOUNGES.edi ||
+    pack.airportLounges?.[state.departureHub.hubId] ||
+    pack.airportLounges?.edi ||
     []
   ).map((lounge) => ({
     ...lounge,
@@ -137,6 +138,14 @@ export default function TripTab({ state, actions }) {
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-');
     downloadTextFile(`${slug}.ics`, ics, 'text/calendar;charset=utf-8');
+    actions.trackEvent?.('export_ics');
+  };
+
+  const handlePrintSheet = () => {
+    const mergedHotelsById = Object.fromEntries(
+      getAllHotels(state).map((h) => [h.id, h])
+    );
+    openPrintableTripSheet(state, VENUES_BY_ID, mergedHotelsById);
   };
 
   const handleSpeak = (phrase) => {
@@ -150,6 +159,7 @@ export default function TripTab({ state, actions }) {
       name: preset.name,
       nights: 1,
       hotelId: preset.defaultHotelId || 'h_kimpton',
+      coords: preset.coords || null,
       starterStop: preset.starterStop,
     });
     setShowAddCity(false);
@@ -163,6 +173,7 @@ export default function TripTab({ state, actions }) {
       name: cleaned,
       nights: Math.max(1, Number(customCityNights) || 1),
       hotelId: 'h_kimpton',
+      coords: region.defaultCoords || { lat: 55.951, lng: -3.194 },
       starterStop: {
         title: `Explore ${cleaned} Historic Centre & Local Dining`,
         startTime: '11:00',
@@ -186,7 +197,7 @@ export default function TripTab({ state, actions }) {
               <CalendarDays className="h-3.5 w-3.5" />
               <span>
                 {formatDateShort(state.startDate)} · {state.days.length} Days ·{' '}
-                {state.travelers.length} Adults
+                {state.travelers.length} Adult{state.travelers.length === 1 ? '' : 's'}
                 {infantOn ? ` + ${care.infant.name}` : ''}
                 {mobilityOn ? ` · ♿ ${care.mobility.label}` : ''}
                 {petOn ? ` · 🐾 ${care.pet.petName}` : ''}
@@ -271,7 +282,7 @@ export default function TripTab({ state, actions }) {
 
             <button
               type="button"
-              onClick={() => openPrintableTripSheet(state, VENUES_BY_ID, HOTELS_BY_ID)}
+              onClick={handlePrintSheet}
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-bold border border-white/20"
             >
               <Printer className="h-3.5 w-3.5" />
@@ -348,7 +359,7 @@ export default function TripTab({ state, actions }) {
               className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-rose-50 border border-rose-300 text-rose-900 text-xs font-extrabold hover:bg-rose-100"
             >
               <ShieldAlert className="h-3.5 w-3.5" />
-              Flight Delayed? (UK261)
+              Flight Delayed? ({region.delayRightsDefault})
             </button>
             <button
               type="button"
@@ -378,7 +389,8 @@ export default function TripTab({ state, actions }) {
             {state.days.length} Days)
           </h3>
           <p className="text-[11px] text-[#6B726E]">
-            Adjust nights, reorder with ↑ / ↓, add Scottish stops, or let AI find the shortest loop.
+            Adjust nights, enter custom Airbnbs/B&Bs, reorder with ↑ / ↓, or let AI find the
+            shortest loop.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -414,7 +426,7 @@ export default function TripTab({ state, actions }) {
         </div>
       </div>
 
-      {/* NEW v35.4: AI TRIP ROUTE OPTIMIZATION RESULT BANNER */}
+      {/* AI TRIP ROUTE OPTIMIZATION RESULT BANNER */}
       {actions.tripRouteBanner && (
         <div
           className={`rounded-2xl border p-3.5 flex flex-wrap items-center justify-between gap-3 shadow-xs ${
@@ -477,9 +489,10 @@ export default function TripTab({ state, actions }) {
       {showAddCity && (
         <div className="rounded-2xl bg-white border-2 border-[#16322B]/30 p-4 shadow-sm space-y-3">
           <div className="text-xs font-extrabold text-[#16322B]">
-            Quick-Add Curated Scotland Stops (auto-inserts a new Itinerary Day + Map Pin):
+            Quick-Add Curated Scotland Stops (auto-inserts a new Itinerary Day + Self-Contained
+            Map Pin):
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
             {SCOTLAND_ADDABLE_CITIES.map((preset) => (
               <button
                 key={preset.name}
@@ -494,7 +507,7 @@ export default function TripTab({ state, actions }) {
                   </span>
                 </div>
                 <p className="text-[11px] text-[#6B726E] line-clamp-2">
-                  {preset.starterStop.title}
+                  {preset.starterStop?.title || `Explore ${preset.name} highlights`}
                 </p>
               </button>
             ))}
@@ -532,22 +545,23 @@ export default function TripTab({ state, actions }) {
         </div>
       )}
 
-      {/* 5. CITIES, DYNAMIC NIGHTS/REORDER, HOTELS & PIT-STOP / EV RADAR */}
+      {/* 5. CITIES, DYNAMIC NIGHTS/REORDER, CUSTOM STAYS & PIT-STOP / EV RADAR */}
       <div className="space-y-4">
         {state.cities.map((cityObj, idx) => {
-          const hotel = HOTELS_BY_ID[cityObj.hotelId];
-          const hotelExtra = hotel ? HOTEL_EXTRA_META[hotel.id] : null;
+          const hotel = getHotelById(cityObj.hotelId, state);
+          const hotelExtra = hotel ? pack.hotelExtraMeta?.[hotel.id] || hotel : null;
           const loyalty = hotel
             ? computeHotelLoyalty(hotel, cityObj.nights || 1, connectedMap)
             : null;
+          const canUsePoints = Boolean(loyalty && loyalty.totalPoints > 0);
           const cityDays = state.days.filter((d) => d.cityId === cityObj.id);
-          const nextLeg = DRIVING_LEGS.find(
+          const nextLeg = (pack.drivingLegs || []).find(
             (leg) =>
               leg.fromCity === (cityObj.city || cityObj.name) &&
               idx < state.cities.length - 1
           );
           const isLegExpanded = nextLeg && expandedLegId === nextLeg.id;
-          const evLeg = nextLeg ? EV_LEG_RANGE[nextLeg.id] : null;
+          const evLeg = nextLeg ? pack.evLegRange?.[nextLeg.id] : null;
           const isDepartureFinale = cityObj.nights === 0;
           const canMoveUp = !isDepartureFinale && idx > 0;
           const canMoveDown =
@@ -591,7 +605,6 @@ export default function TripTab({ state, actions }) {
                             </button>
                           </div>
 
-                          {/* Reorder & Remove City Controls */}
                           <div className="inline-flex items-center gap-1">
                             <button
                               type="button"
@@ -645,7 +658,7 @@ export default function TripTab({ state, actions }) {
                   </div>
                 </div>
 
-                {/* Hotel & Loyalty Value Card */}
+                {/* Hotel / Custom Airbnb & Loyalty Value Card */}
                 {cityObj.nights > 0 && hotel && loyalty && (
                   <div className="mt-4 rounded-xl bg-[#FAF8F4] border border-[#E7E1D6] p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                     <div className="space-y-1.5">
@@ -654,24 +667,36 @@ export default function TripTab({ state, actions }) {
                         <span className="text-sm font-extrabold text-[#16322B]">
                           {hotel.name}
                         </span>
+                        {hotel.isCustom && (
+                          <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-950 text-[10px] font-extrabold">
+                            Custom Stay · {hotel.loyaltyProgram}
+                          </span>
+                        )}
                         <span className="text-[11px] font-bold text-[#6B726E]">
-                          · {hotel.neighborhood} · ★ {hotel.rating}
+                          · {hotel.neighborhood} · ★ {hotel.rating || 4.8}
                         </span>
                       </div>
                       <div className="flex flex-wrap items-center gap-2 text-xs">
                         <span className="px-2 py-0.5 rounded-md bg-white border border-[#E7E1D6] font-bold text-[#16322B]">
-                          {formatMoney(loyalty.totalCash, state.currency)} cash
+                          {formatMoney(loyalty.totalCash, state.currency)} cash (
+                          {formatMoney(hotel.nightlyUSD, state.currency)}/nt)
                         </span>
-                        <span className="text-[#6B726E]">or</span>
-                        <span className="px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 font-bold text-amber-900">
-                          {loyalty.totalPoints.toLocaleString()} pts ({loyalty.cpp}¢/pt ·{' '}
-                          {loyalty.verdict})
-                        </span>
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 font-bold text-emerald-800">
-                          <Award className="h-3 w-3" />+
-                          {formatMoney(hotel.perkValueUSD, state.currency)} {hotel.loyaltyProgram}{' '}
-                          Perks
-                        </span>
+                        {canUsePoints && (
+                          <>
+                            <span className="text-[#6B726E]">or</span>
+                            <span className="px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 font-bold text-amber-900">
+                              {loyalty.totalPoints.toLocaleString()} pts ({loyalty.cpp}¢/pt ·{' '}
+                              {loyalty.verdict})
+                            </span>
+                          </>
+                        )}
+                        {hotel.perkValueUSD > 0 && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 font-bold text-emerald-800">
+                            <Award className="h-3 w-3" />+
+                            {formatMoney(hotel.perkValueUSD, state.currency)}{' '}
+                            {hotel.loyaltyProgram} Perks
+                          </span>
+                        )}
                       </div>
 
                       {mobilityOn && hotel.accessibleReady && (
@@ -709,23 +734,27 @@ export default function TripTab({ state, actions }) {
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => actions.toggleCityPayMode(cityObj.id)}
-                        className={`px-3 py-1.5 rounded-xl text-xs font-extrabold border transition ${
-                          cityObj.payMode === 'points'
-                            ? 'bg-[#16322B] text-white border-[#16322B]'
-                            : 'bg-white text-[#16322B] border-[#E7E1D6] hover:border-[#16322B]'
-                        }`}
-                      >
-                        {cityObj.payMode === 'points' ? 'Using Points ✓' : 'Paying Cash (Switch)'}
-                      </button>
+                      {canUsePoints && (
+                        <button
+                          type="button"
+                          onClick={() => actions.toggleCityPayMode(cityObj.id)}
+                          className={`px-3 py-1.5 rounded-xl text-xs font-extrabold border transition ${
+                            cityObj.payMode === 'points'
+                              ? 'bg-[#16322B] text-white border-[#16322B]'
+                              : 'bg-white text-[#16322B] border-[#E7E1D6] hover:border-[#16322B]'
+                          }`}
+                        >
+                          {cityObj.payMode === 'points'
+                            ? 'Using Points ✓'
+                            : 'Paying Cash (Switch)'}
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => actions.openHotelSwap(cityObj.id)}
                         className="px-3 py-1.5 rounded-xl bg-white border border-[#E7E1D6] hover:border-[#16322B] text-xs font-bold text-[#16322B]"
                       >
-                        Swap Hotel
+                        Swap / Custom Stay
                       </button>
                     </div>
                   </div>
@@ -943,7 +972,7 @@ export default function TripTab({ state, actions }) {
                   Checkout Luggage Solver
                 </div>
                 <div className="text-[11px] text-[#6B726E]">
-                  11 AM checkout → 5:30 PM flight ({LUGGAGE_SOLVERS.length} options)
+                  11 AM checkout → 5:30 PM flight ({(pack.luggageSolvers || []).length} options)
                 </div>
               </div>
             </div>
@@ -956,7 +985,7 @@ export default function TripTab({ state, actions }) {
 
           {showLuggage && (
             <div className="p-3.5 space-y-2 border-t border-[#E7E1D6]">
-              {LUGGAGE_SOLVERS.map((opt) => (
+              {(pack.luggageSolvers || []).map((opt) => (
                 <div
                   key={opt.id}
                   className="p-2.5 rounded-xl bg-[#FAF8F4]/70 border border-[#E7E1D6] flex items-start justify-between gap-2"
@@ -996,10 +1025,10 @@ export default function TripTab({ state, actions }) {
               <BookOpen className="h-4 w-4 text-[#C85A32] shrink-0" />
               <div>
                 <div className="text-xs font-extrabold text-[#16322B]">
-                  Scotland Driving & Culture Guide
+                  {region.countryName} Driving & Culture Guide
                 </div>
                 <div className="text-[11px] text-[#6B726E]">
-                  Passing places, tipping, pubs & UK drone laws
+                  Passing places, tipping, pubs & local laws
                 </div>
               </div>
             </div>
@@ -1012,7 +1041,7 @@ export default function TripTab({ state, actions }) {
 
           {showEtiquette && (
             <div className="p-3.5 space-y-2 border-t border-[#E7E1D6]">
-              {DESTINATION_ETIQUETTE.map((item) => (
+              {(pack.etiquette || []).map((item) => (
                 <div
                   key={item.id}
                   className="p-2.5 rounded-xl bg-[#FAF8F4]/70 border border-[#E7E1D6] space-y-1"

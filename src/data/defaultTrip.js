@@ -1,12 +1,13 @@
 // ============================================================================
-// Roamly v35.5 — Clean Slate Scotland Trip Builder + Optional Sample Demo
-// Clean Slate removes hardcoded Alex/Jordan, sample receipts, sample memories,
-// and fake bookings while keeping full Scotland catalog & map boundaries.
+// Roamly v35.6 — Clean Slate Scotland Trip Builder + Optional Sample Demo
+// Upgraded with `destinationId`, `regionProfile`, `customHotels`, and
+// self-contained `coords` on every city so v36 global trips drop in cleanly!
 // File: src/data/defaultTrip.js
 // ============================================================================
 
 import { INFANT_PRESETS, MOBILITY_PRESETS } from './catalog';
 import { EXTRA_ADDON_DEFAULTS } from './ultimateData';
+import { SCOTLAND_REGION_PROFILE } from './destinationPacks';
 import { buildPartnersCatalog } from './partners';
 import { addDaysISO } from '../utils/formatters';
 
@@ -39,8 +40,6 @@ export const createDefaultCareAddOns = () => ({
 
 /**
  * Clean Slate Scotland Trip — used automatically on fresh start or new user sign-in.
- * Anchored in Scotland (Edinburgh starter) so all Scotland venues, hotels, pit-stops,
- * maps, weather, and AI Route Optimizers work seamlessly without hardcoded demo clutter.
  */
 export const createBlankScotlandState = (user = null) => {
   const startDate = '2027-06-12';
@@ -51,10 +50,13 @@ export const createBlankScotlandState = (user = null) => {
       ? `${user.displayName.split(' ')[0]}'s Scotland Trip`
       : 'My Scotland Trip',
     startDate,
+    destinationId: 'scotland',
     countryContext: 'Scotland',
+    regionProfile: { ...SCOTLAND_REGION_PROFILE },
     currency: 'USD',
     budgetCapUSD: 4500,
     isCleanSlate: true,
+    customHotels: [],
     arrivalHub: {
       hubId: 'edi',
       landingTime: '09:00',
@@ -76,6 +78,7 @@ export const createBlankScotlandState = (user = null) => {
         nights: 2,
         hotelId: 'h_balmoral',
         payMode: 'cash',
+        coords: { lat: 55.951, lng: -3.194 },
       },
       {
         id: 'c_ed_dep',
@@ -84,6 +87,7 @@ export const createBlankScotlandState = (user = null) => {
         nights: 0,
         hotelId: 'h_balmoral',
         payMode: 'cash',
+        coords: { lat: 55.951, lng: -3.194 },
       },
     ],
     travelers: [
@@ -201,15 +205,18 @@ export const createBlankScotlandState = (user = null) => {
 
 /**
  * Rich Sample Scotland Highlands & Skye Demo — loadable in 1 click anytime
- * from the Account or Backup modal for testing every Roamly feature at once.
+ * from the Top-Bar Trip Switcher or Account modal.
  */
 export const createDemoScotlandState = () => ({
   tripTitle: 'Scotland Highlands & Skye (Demo)',
   startDate: '2027-06-12',
+  destinationId: 'scotland',
   countryContext: 'Scotland',
+  regionProfile: { ...SCOTLAND_REGION_PROFILE },
   currency: 'USD',
   budgetCapUSD: 5500,
   isCleanSlate: false,
+  customHotels: [],
   arrivalHub: {
     hubId: 'edi',
     landingTime: '08:15',
@@ -225,9 +232,30 @@ export const createDemoScotlandState = () => ({
     carrierRef: 'UA 37 · EDI → EWR',
   },
   cities: [
-    { id: 'c_ed1', name: 'Edinburgh', nights: 2, hotelId: 'h_balmoral', payMode: 'points' },
-    { id: 'c_inv', name: 'Inverness', nights: 1, hotelId: 'h_nesswalk', payMode: 'cash' },
-    { id: 'c_skye', name: 'Isle of Skye', nights: 2, hotelId: 'h_kinloch', payMode: 'points' },
+    {
+      id: 'c_ed1',
+      name: 'Edinburgh',
+      nights: 2,
+      hotelId: 'h_balmoral',
+      payMode: 'points',
+      coords: { lat: 55.951, lng: -3.194 },
+    },
+    {
+      id: 'c_inv',
+      name: 'Inverness',
+      nights: 1,
+      hotelId: 'h_nesswalk',
+      payMode: 'cash',
+      coords: { lat: 57.4778, lng: -4.2247 },
+    },
+    {
+      id: 'c_skye',
+      name: 'Isle of Skye',
+      nights: 2,
+      hotelId: 'h_kinloch',
+      payMode: 'points',
+      coords: { lat: 57.4125, lng: -6.196 },
+    },
     {
       id: 'c_ed2',
       name: 'Edinburgh (Departure Finale)',
@@ -235,6 +263,7 @@ export const createDemoScotlandState = () => ({
       nights: 0,
       hotelId: 'h_balmoral',
       payMode: 'cash',
+      coords: { lat: 55.951, lng: -3.194 },
     },
   ],
   travelers: [
@@ -514,5 +543,5 @@ export const createDemoScotlandState = () => ({
   customPackingItems: [],
 });
 
-// Default app entry now starts clean in Scotland!
+// Default app entry starts clean in Scotland!
 export const createInitialState = (user = null) => createBlankScotlandState(user);

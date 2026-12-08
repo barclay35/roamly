@@ -1,23 +1,35 @@
 // ============================================================================
-// Roamly v33 — Points vs. Cash Optimizer, Budget Engine & Expense Settlement
+// Roamly v35.6 — Points vs. Cash Optimizer, Custom Hotel & Inline Cost-Override
+// Budget Engine & Live Expense Settlement
 // File: src/engines/loyaltyBudget.js
 // ============================================================================
 
-import { HOTELS_BY_ID, VENUES_BY_ID } from '../data/catalog';
+import { VENUES_BY_ID } from '../data/catalog';
+import { getHotelById } from '../data/destinationPacks';
+
+const DINING_KEYWORDS =
+  /\b(dinner|lunch|breakfast|brunch|caf[eé]|coffee|pub|bar|restaurant|bistro|bakery|fish|chips|seafood|whisky|tasting|tea|scone|grill|steak|ramen|sushi|pizza|trattoria)\b/i;
+
+const isDiningStop = (stop, venue) => {
+  if (venue?.category === 'Dining') return true;
+  if (stop?.category === 'Dining') return true;
+  return DINING_KEYWORDS.test(`${stop?.title || ''} ${stop?.note || ''}`);
+};
 
 /**
  * Evaluates a hotel's Cash vs. Points value, cents-per-point (¢/pt) rating,
- * connected loyalty status, and redemption verdict.
+ * connected loyalty status, and redemption verdict. Handles Custom Airbnbs/B&Bs cleanly!
  */
 export const computeHotelLoyalty = (hotel, nights, connectedMap = {}) => {
   const safeNights = Math.max(1, Number(nights) || 1);
-  const totalCash = (hotel?.nightlyUSD || 0) * safeNights;
-  const totalPoints = (hotel?.pointsPerNight || 0) * safeNights;
-  const cpp =
-    totalPoints > 0 ? Number(((totalCash * 100) / totalPoints).toFixed(2)) : 0;
-  const isConnected = Boolean(connectedMap[hotel?.partnerId]);
+  const totalCash = (Number(hotel?.nightlyUSD) || 0) * safeNights;
+  const totalPoints = (Number(hotel?.pointsPerNight) || 0) * safeNights;
+  const cpp = totalPoints > 0 ? Number(((totalCash * 100) / totalPoints).toFixed(2)) : 0;
+  const isConnected = Boolean(hotel?.partnerId && connectedMap[hotel.partnerId]);
   const verdict =
-    cpp >= 0.85
+    totalPoints <= 0
+      ? 'Cash / Direct Stay'
+      : cpp >= 0.85
       ? 'Great Points Value'
       : cpp >= 0.65
       ? 'Balanced Value'
@@ -29,14 +41,15 @@ export const computeHotelLoyalty = (hotel, nights, connectedMap = {}) => {
     cpp,
     isConnected,
     verdict,
-    perkValueUSD: hotel?.perkValueUSD || 0,
+    perkValueUSD: Number(hotel?.perkValueUSD) || 0,
   };
 };
 
 /**
- * Computes full Estimated vs. Actual trip budget across lodging (Cash vs. Points),
- * activities, dining (accurately splitting Divide & Conquer parallel tracks),
- * confirmed wallet transport items, and unlocked elite/FHR perks.
+ * Computes full Estimated vs. Actual trip budget across lodging (including Custom
+ * Hotels/Airbnbs), activities, dining (accurately applying inline `stop.costUSD`
+ * overrides and Divide & Conquer parallel tracks), confirmed wallet transport,
+ * and unlocked elite/FHR perks.
  */
 export const computeTripBudget = (state) => {
   const adults = Math.max(1, (state.travelers || []).length);
@@ -44,7 +57,7 @@ export const computeTripBudget = (state) => {
     (state.partners || []).map((p) => [p.id, Boolean(p.connected)])
   );
 
-  // 1. Lodging Cash, Points & Elite Perks
+  // 1. Lodging Cash, Points & Elite Perks (Catalog + Custom Stays/Airbnbs)
   let lodgingCashUSD = 0;
   let totalPointsBurned = 0;
   let totalPerkValueUSD = 0;
@@ -53,10 +66,11 @@ export const computeTripBudget = (state) => {
   const hotelBreakdowns = (state.cities || [])
     .filter((c) => (Number(c.nights) || 0) > 0)
     .map((cityObj) => {
-      const hotel = HOTELS_BY_ID[cityObj.hotelId];
+      const hotel = getHotelById(cityObj.hotelId, state);
       if (!hotel) return null;
       const metrics = computeHotelLoyalty(hotel, cityObj.nights, connectedMap);
-      const usingPoints = cityObj.payMode === 'points';
+      const canUsePoints = metrics.totalPoints > 0;
+      const usingPoints = canUsePoints && cityObj.payMode === 'points';
 
       if (usingPoints) {
         totalPointsBurned += metrics.totalPoints;
@@ -70,14 +84,15 @@ export const computeTripBudget = (state) => {
         cityId: cityObj.id,
         cityName: cityObj.name,
         nights: cityObj.nights,
-        payMode: cityObj.payMode || 'cash',
+        payMode: usingPoints ? 'points' : 'cash',
+        canUsePoints,
         hotel,
         ...metrics,
       };
     })
     .filter(Boolean);
 
-  // 2. Per-Day Estimated vs. Actual Spend
+  // 2. Per-Day Estimated vs. Actual Spend (Consistent Inline Cost Overrides)
   let estActivitiesUSD = 0;
   let estDiningUSD = 0;
 
@@ -86,32 +101,30 @@ export const computeTripBudget = (state) => {
     (day.stops || []).forEach((stop) => {
       if (stop.skipped) return;
       const venue = stop.venueId ? VENUES_BY_ID[stop.venueId] : null;
-      const unitCost =
-        typeof stop.costUSD === 'number' ? stop.costUSD : venue?.costUSD || 0;
+      const hasOverride =
+        typeof stop.costUSD === 'number' && !Number.isNaN(stop.costUSD);
+      const unitCost = hasOverride ? stop.costUSD : Number(venue?.costUSD) || 0;
+      const diningFlag = isDiningStop(stop, venue);
 
       if (stop.parallelTrack) {
         const primaryAdults = Math.max(
           1,
-          (stop.parallelTrack.primaryTravelers || []).filter(
-            (id) => id !== 'infant'
-          ).length
+          (stop.parallelTrack.primaryTravelers || []).filter((id) => id !== 'infant').length
         );
         const secondaryAdults = Math.max(
           0,
-          (stop.parallelTrack.secondaryTravelers || []).filter(
-            (id) => id !== 'infant'
-          ).length
+          (stop.parallelTrack.secondaryTravelers || []).filter((id) => id !== 'infant').length
         );
         const primaryTotal = unitCost * primaryAdults;
-        const secondaryTotal =
-          (stop.parallelTrack.secondaryCostUSD || 0) * secondaryAdults;
+        const secondaryTotal = (Number(stop.parallelTrack.secondaryCostUSD) || 0) * secondaryAdults;
         dayEst += primaryTotal + secondaryTotal;
-        estActivitiesUSD += primaryTotal;
+        if (diningFlag) estDiningUSD += primaryTotal;
+        else estActivitiesUSD += primaryTotal;
         estDiningUSD += secondaryTotal;
       } else {
         const stopTotal = unitCost * adults;
         dayEst += stopTotal;
-        if (venue?.category === 'Dining') estDiningUSD += stopTotal;
+        if (diningFlag) estDiningUSD += stopTotal;
         else estActivitiesUSD += stopTotal;
       }
     });
@@ -176,8 +189,7 @@ export const computeExpenseSettlement = (
   travelers = [],
   settledTransfers = {}
 ) => {
-  const list =
-    travelers.length > 0 ? travelers : [{ id: 't_alex', name: 'Alex' }];
+  const list = travelers.length > 0 ? travelers : [{ id: 't_owner', name: 'Lead Traveler' }];
   const paidMap = Object.fromEntries(list.map((t) => [t.id, 0]));
   const shareMap = Object.fromEntries(list.map((t) => [t.id, 0]));
 
@@ -205,7 +217,6 @@ export const computeExpenseSettlement = (
     netUSD: Math.round((paidMap[t.id] - shareMap[t.id]) * 100) / 100,
   }));
 
-  // Greedy minimal settlement algorithm
   const debtors = balances
     .filter((b) => b.netUSD < -0.5)
     .map((b) => ({ ...b, rem: Math.abs(b.netUSD) }))

@@ -1,20 +1,24 @@
 /* ============================================================================
- * Roamly v35.2 — Base Typography & Night-Flight Dark Mode Theme
+ * Roamly v35.6 — Base Typography & Polished Night-Flight Dark Mode Theme
  * File: src/index.css
  * ============================================================================ */
 
-body {
+ body {
   margin: 0;
-  background-color: #faf8f4;
+  background-color: #FAF8F4;
   font-family: Inter, system-ui, -apple-system, sans-serif;
   transition: background-color 0.2s ease, color 0.2s ease;
 }
 
 /* Night-Flight Dark Mode (activated via html.rp-dark) */
+html.rp-dark {
+  color-scheme: dark;
+}
+
 html.rp-dark body,
 html.rp-dark .bg-\[\#FAF8F4\] {
-  background-color: #0d1614 !important;
-  color: #e7f0ec !important;
+  background-color: #0D1614 !important;
+  color: #E7F0EC !important;
 }
 
 html.rp-dark .bg-white,
@@ -24,28 +28,54 @@ html.rp-dark .bg-white\/95 {
 
 html.rp-dark .bg-\[\#FAF8F4\]\/70,
 html.rp-dark .bg-\[\#FAF8F4\]\/60,
-html.rp-dark .bg-\[\#FAF8F4\]\/50 {
-  background-color: #1a2b27 !important;
+html.rp-dark .bg-\[\#FAF8F4\]\/50,
+html.rp-dark .bg-\[\#FAF8F4\]\/80 {
+  background-color: #1A2B27 !important;
 }
 
 html.rp-dark .border-\[\#E7E1D6\] {
-  border-color: #273d37 !important;
+  border-color: #273D37 !important;
 }
 
 html.rp-dark .text-\[\#16322B\] {
-  color: #eaf3ef !important;
+  color: #EAF3EF !important;
 }
 
 html.rp-dark .text-\[\#6B726E\] {
-  color: #9fb5ae !important;
+  color: #9FB5AE !important;
 }
 
 html.rp-dark input,
 html.rp-dark select,
 html.rp-dark textarea {
-  background-color: #101c19 !important;
-  color: #eaf3ef !important;
-  border-color: #2e4841 !important;
+  background-color: #101C19 !important;
+  color: #EAF3EF !important;
+  border-color: #2E4841 !important;
+}
+
+/* v35.6: Crisp dark keycaps (<kbd>) & subtle scrollbars */
+html.rp-dark kbd {
+  background-color: #0D1614 !important;
+  color: #D1E3DC !important;
+  border-color: #2E4841 !important;
+}
+
+html.rp-dark ::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+html.rp-dark ::-webkit-scrollbar-track {
+  background: #0D1614;
+}
+
+html.rp-dark ::-webkit-scrollbar-thumb {
+  background: #273D37;
+  border-radius: 9999px;
+}
+
+html.rp-dark ::-webkit-scrollbar-thumb:hover {
+  background: #385950;
 }
 
 /* Soft translucent tinted badges in Night-Flight Dark Mode */
@@ -97,40 +127,47 @@ html.rp-dark .bg-orange-50\/70 {
 html.rp-dark .text-emerald-900,
 html.rp-dark .text-emerald-950,
 html.rp-dark .text-emerald-800 {
-  color: #6ee7b7 !important;
+  color: #6EE7B7 !important;
 }
 
 html.rp-dark .text-sky-900,
 html.rp-dark .text-sky-950 {
-  color: #7dd3fc !important;
+  color: #7DD3FC !important;
 }
 
 html.rp-dark .text-amber-900,
 html.rp-dark .text-amber-950,
 html.rp-dark .text-amber-800 {
-  color: #fcd34d !important;
+  color: #FCD34D !important;
 }
 
 html.rp-dark .text-rose-900,
 html.rp-dark .text-rose-950,
 html.rp-dark .text-rose-800,
 html.rp-dark .text-\[\#9A3D1C\] {
-  color: #fda4af !important;
+  color: #FDA4AF !important;
 }
 
 html.rp-dark .text-indigo-900,
 html.rp-dark .text-indigo-950,
 html.rp-dark .text-teal-950 {
-  color: #a5b4fc !important;
+  color: #A5B4FC !important;
 }
 
 /* Keep the Translated Chef Allergy Card crisp high-contrast white & red */
 html.rp-dark .rp-keep-light {
-  background-color: #ffffff !important;
-  color: #16322b !important;
+  background-color: #FFFFFF !important;
+  color: #16322B !important;
 }
 
-/* Subtle dark-mode dim on bright street map tiles */
+/* Subtle dark-mode dim on bright street map tiles + readable Leaflet popups */
 html.rp-dark .leaflet-tile-pane {
   filter: brightness(0.84) contrast(1.06);
+}
+
+html.rp-dark .leaflet-popup-content-wrapper,
+html.rp-dark .leaflet-popup-tip {
+  background-color: #152320 !important;
+  color: #EAF3EF !important;
+  border: 1px solid #273D37;
 }

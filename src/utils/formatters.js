@@ -1,29 +1,53 @@
 // ============================================================================
-// Roamly v33 — Constants, Currency, Time & Geography Utilities
+// Roamly v35.6 — Constants, Global FX Currency, Time, Relative Timestamps & Geo
 // File: src/utils/formatters.js
 // ============================================================================
 
-export const STORAGE_KEY = 'roamly_v33_state';
+export const STORAGE_KEY = 'roampilot_v33_state';
 
+export const SUPPORTED_CURRENCIES = [
+  { code: 'USD', symbol: '$', label: 'USD ($)' },
+  { code: 'GBP', symbol: '£', label: 'GBP (£)' },
+  { code: 'EUR', symbol: '€', label: 'EUR (€)' },
+  { code: 'CAD', symbol: 'C$', label: 'CAD (C$)' },
+  { code: 'AUD', symbol: 'A$', label: 'AUD (A$)' },
+  { code: 'JPY', symbol: '¥', label: 'JPY (¥)' },
+  { code: 'CHF', symbol: 'CHF ', label: 'CHF' },
+  { code: 'MXN', symbol: 'MX$', label: 'MXN (MX$)' },
+];
+
+// Baseline rates relative to 1 USD (updated live via Frankfurter ECB API on launch)
 export const FX_RATES = {
   USD: 1,
   GBP: 0.79,
   EUR: 0.92,
+  CAD: 1.38,
+  AUD: 1.53,
+  JPY: 152,
+  CHF: 0.88,
+  MXN: 19.2,
 };
 
 export const FX_SYMBOLS = {
   USD: '$',
   GBP: '£',
   EUR: '€',
+  CAD: 'C$',
+  AUD: 'A$',
+  JPY: '¥',
+  CHF: 'CHF ',
+  MXN: 'MX$',
 };
 
 /**
  * Formats a USD amount into the user's selected display currency.
  */
 export const formatMoney = (usd, currency = 'USD') => {
-  const val = (Number(usd) || 0) * (FX_RATES[currency] || 1);
+  const rate = FX_RATES[currency] || 1;
+  const val = (Number(usd) || 0) * rate;
   const sym = FX_SYMBOLS[currency] || '$';
-  return `${sym}${Math.round(val).toLocaleString()}`;
+  const rounded = currency === 'JPY' ? Math.round(val / 10) * 10 : Math.round(val);
+  return `${sym}${rounded.toLocaleString()}`;
 };
 
 /**
@@ -65,6 +89,23 @@ export const formatDateShort = (isoDate = '2027-06-12') => {
     day: 'numeric',
     weekday: 'short',
   });
+};
+
+/**
+ * Formats an ISO timestamp into a clean human-readable relative label ("just now", "2m ago", "3h ago").
+ */
+export const formatRelativeTime = (isoOrDate) => {
+  if (!isoOrDate) return 'not synced yet';
+  const d = isoOrDate instanceof Date ? isoOrDate : new Date(isoOrDate);
+  if (Number.isNaN(d.getTime())) return String(isoOrDate);
+  const diffSec = Math.max(0, Math.floor((Date.now() - d.getTime()) / 1000));
+  if (diffSec < 15) return 'just now';
+  if (diffSec < 60) return `${diffSec}s ago`;
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 };
 
 /**

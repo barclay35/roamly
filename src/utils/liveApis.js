@@ -1,7 +1,7 @@
 // ============================================================================
-// Roamly v35.5 — Free Live APIs (Frankfurter FX + Open-Meteo Weather),
-// Clean Shareable URL Encoder (Vote-Free), Spoken Scottish Pronunciation,
-// Passport 6-Month Guard, Scotland Addable Cities & Trip Health Diagnostics
+// Roamly v35.6 — Live Global FX (8 Currencies via Frankfurter ECB),
+// Coordinate-Aware Open-Meteo Weather, Shareable URLs, Scottish Phrasebook,
+// Passport 6-Month Guard & Region-Profile-Aware Trip Health Diagnostics
 // File: src/utils/liveApis.js
 // ============================================================================
 
@@ -11,6 +11,7 @@ import {
   sortByStartMins,
 } from './formatters';
 import { VENUES_BY_ID, LOCATION_COORDS } from '../data/catalog';
+import { getRegionProfile } from '../data/destinationPacks';
 import {
   evaluateGuardrails,
   computeInterStopTransit,
@@ -20,7 +21,6 @@ import { computeTripBudget } from '../engines/loyaltyBudget';
 
 // ----------------------------------------------------------------------------
 // 1. CURATED SCOTLAND CITIES FOR "+ ADD DESTINATION CITY" BUILDER
-// (Includes Inverness & Isle of Skye so Clean-Slate Edinburgh trips expand fast!)
 // ----------------------------------------------------------------------------
 export const SCOTLAND_ADDABLE_CITIES = [
   {
@@ -117,7 +117,6 @@ export const SCOTLAND_ADDABLE_CITIES = [
   },
 ];
 
-// Register city coordinates immediately so maps, transit & AI Route Optimizer work
 SCOTLAND_ADDABLE_CITIES.forEach((c) => {
   if (!LOCATION_COORDS[c.name]) {
     LOCATION_COORDS[c.name] = c.coords;
@@ -125,27 +124,36 @@ SCOTLAND_ADDABLE_CITIES.forEach((c) => {
 });
 
 // ----------------------------------------------------------------------------
-// 2. LIVE EXCHANGE RATES (Frankfurter Open ECB API — Free, Zero API Key)
+// 2. LIVE GLOBAL EXCHANGE RATES (8 Major Currencies via Frankfurter ECB API)
 // ----------------------------------------------------------------------------
+const FX_SYMBOLS_QUERY = 'GBP,EUR,CAD,AUD,JPY,CHF,MXN';
+
 export const fetchLiveFxRates = async () => {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 5000);
   try {
     const res = await fetch(
-      'https://api.frankfurter.app/latest?from=USD&to=GBP,EUR',
+      `https://api.frankfurter.app/latest?from=USD&to=${FX_SYMBOLS_QUERY}`,
       { signal: controller.signal }
     );
     clearTimeout(timer);
     if (!res.ok) throw new Error('FX request failed');
     const data = await res.json();
-    const gbp = Number(data?.rates?.GBP);
-    const eur = Number(data?.rates?.EUR);
-    if (gbp > 0 && eur > 0) {
-      FX_RATES.GBP = Number(gbp.toFixed(4));
-      FX_RATES.EUR = Number(eur.toFixed(4));
+    const rates = data?.rates || {};
+    let updatedCount = 0;
+
+    ['GBP', 'EUR', 'CAD', 'AUD', 'JPY', 'CHF', 'MXN'].forEach((code) => {
+      const val = Number(rates[code]);
+      if (val > 0) {
+        FX_RATES[code] = code === 'JPY' ? Number(val.toFixed(2)) : Number(val.toFixed(4));
+        updatedCount += 1;
+      }
+    });
+
+    if (updatedCount > 0) {
       return {
         live: true,
-        rates: { USD: 1, GBP: FX_RATES.GBP, EUR: FX_RATES.EUR },
+        rates: { ...FX_RATES },
         date: data.date || new Date().toISOString().slice(0, 10),
         source: 'Frankfurter ECB Live',
       };
@@ -163,7 +171,8 @@ export const fetchLiveFxRates = async () => {
 };
 
 // ----------------------------------------------------------------------------
-// 3. LIVE WEATHER & SUNRISE/SUNSET SYNC (Open-Meteo API — Free, Zero API Key)
+// 3. LIVE WEATHER & SUNRISE/SUNSET SYNC (Open-Meteo API — Self-Contained Geo)
+// Accepts city objects ({ name, coords }) or plain city name strings.
 // ----------------------------------------------------------------------------
 const mapWmoToCondition = (code, rainChance) => {
   if (rainChance >= 50 || (code >= 51 && code <= 99)) return 'rain';
@@ -171,14 +180,33 @@ const mapWmoToCondition = (code, rainChance) => {
   return 'partly';
 };
 
-export const fetchLiveCityWeather = async (cityNames = []) => {
-  const unique = Array.from(new Set(cityNames.filter(Boolean)));
+export const fetchLiveCityWeather = async (cityInputs = []) => {
+  const uniqueMap = new Map();
+  cityInputs.forEach((entry) => {
+    if (!entry) return;
+    if (typeof entry === 'string') {
+      if (!uniqueMap.has(entry)) {
+        uniqueMap.set(entry, LOCATION_COORDS[entry] || LOCATION_COORDS.Edinburgh);
+      }
+    } else if (entry.name) {
+      const coord =
+        (entry.coords &&
+          typeof entry.coords.lat === 'number' &&
+          typeof entry.coords.lng === 'number' &&
+          entry.coords) ||
+        LOCATION_COORDS[entry.name] ||
+        LOCATION_COORDS.Edinburgh;
+      if (!uniqueMap.has(entry.name)) {
+        uniqueMap.set(entry.name, coord);
+      }
+    }
+  });
+
   const results = {};
   let syncedCount = 0;
 
   await Promise.all(
-    unique.map(async (city) => {
-      const coord = LOCATION_COORDS[city] || LOCATION_COORDS.Edinburgh;
+    Array.from(uniqueMap.entries()).map(async ([city, coord]) => {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 5500);
       try {
@@ -217,6 +245,8 @@ export const fetchLiveCityWeather = async (cityNames = []) => {
 
   return {
     live: syncedCount > 0,
+    syncedCount,
+    totalCities: uniqueMap.size,
     byCity: results,
     syncedAt: new Date().toLocaleTimeString([], {
       hour: 'numeric',
@@ -253,12 +283,15 @@ export const buildShareableTripUrl = (state) => {
   const compactSnapshot = {
     tripTitle: state.tripTitle,
     startDate: state.startDate,
+    destinationId: state.destinationId || 'scotland',
     countryContext: state.countryContext || 'Scotland',
+    regionProfile: state.regionProfile,
     currency: state.currency,
     budgetCapUSD: state.budgetCapUSD,
     arrivalHub: state.arrivalHub,
     departureHub: state.departureHub,
     cities: state.cities,
+    customHotels: state.customHotels || [],
     travelers: state.travelers,
     careAddOns: state.careAddOns,
     days: state.days,
@@ -426,6 +459,7 @@ export const checkPassportValidity = (expiryIso, tripStartIso) => {
 
 export const computeTripHealthAlerts = (state) => {
   const alerts = [];
+  const region = getRegionProfile(state);
 
   (state.travelers || []).forEach((t) => {
     const passCheck = checkPassportValidity(t.passportExpiry, state.startDate);
@@ -443,9 +477,9 @@ export const computeTripHealthAlerts = (state) => {
       alerts.push({
         id: `hl_eta_${t.id}`,
         severity: 'medium',
-        category: 'UK ETA Visa',
-        title: `${t.name}: UK ETA is "${t.etaStatus}"`,
-        detail: 'Apply via the official UK ETA app at least 3–4 weeks before departure.',
+        category: `${region.entryDocName} Entry`,
+        title: `${t.name}: ${region.entryDocName} is "${t.etaStatus}"`,
+        detail: region.entryDocHint,
         target: { tab: 'group' },
       });
     }

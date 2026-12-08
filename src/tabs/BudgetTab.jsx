@@ -1,7 +1,7 @@
 // ============================================================================
-// Roamly v35.2 — Upgraded Budget Tab
-// Adds Target Budget Cap Bar, Visual Category Spend Breakdown Chart, Live
-// Frankfurter ECB FX Sync Strip & 1-Tap Copy Settlement Text for Venmo/iMessage
+// Roamly v35.6 — Upgraded Budget Tab
+// Adds Inline Receipt Editing, 8-Currency Live ECB FX Strip, Custom Stay/Airbnb
+// Handling, Target Budget Cap, Visual Category Spend Chart & Venmo Split Copy
 // File: src/tabs/BudgetTab.jsx
 // ============================================================================
 
@@ -22,33 +22,32 @@ import {
   Check,
   BarChart3,
   AlertTriangle,
+  Edit3,
+  X,
 } from 'lucide-react';
-import { formatMoney, FX_RATES } from '../utils/formatters';
+import { formatMoney, FX_RATES, FX_SYMBOLS } from '../utils/formatters';
 import {
   computeTripBudget,
   computeExpenseSettlement,
 } from '../engines/loyaltyBudget';
 
-const EXPENSE_CATEGORIES = [
-  'Dining',
-  'Transit',
-  'Activities',
-  'Lodging',
-  'Gear & Baby',
-  'Other',
-];
+const EXPENSE_CATEGORIES = ['Dining', 'Transit', 'Activities', 'Lodging', 'Gear & Baby', 'Other'];
 
 export default function BudgetTab({ state, liveSync, actions }) {
   const [copiedSplit, setCopiedSplit] = useState(false);
   const [editingCap, setEditingCap] = useState(false);
-  const [capInput, setCapInput] = useState(String(state.budgetCapUSD || 5500));
+  const [capInput, setCapInput] = useState(String(state.budgetCapUSD || 4500));
+
+  // Inline Receipt Editing state (v35.6)
+  const [editingExId, setEditingExId] = useState(null);
+  const [editDraft, setEditDraft] = useState(null);
 
   const [draft, setDraft] = useState({
     dayId: state.days[0]?.id || 'd1',
     title: '',
     category: 'Dining',
     amountUSD: '',
-    paidBy: state.travelers[0]?.id || 't_alex',
+    paidBy: state.travelers[0]?.id || 't_owner',
     splitMode: 'equal',
   });
 
@@ -63,7 +62,7 @@ export default function BudgetTab({ state, liveSync, actions }) {
     [state.expenses, state.travelers, state.settledTransfers]
   );
 
-  const budgetCapUSD = Number(state.budgetCapUSD) || 5500;
+  const budgetCapUSD = Number(state.budgetCapUSD) || 4500;
   const capUsagePct =
     budgetCapUSD > 0
       ? Math.round((budget.totalEstimatedCashUSD / budgetCapUSD) * 100)
@@ -80,7 +79,7 @@ export default function BudgetTab({ state, liveSync, actions }) {
         color: 'bg-[#16322B]',
       },
       {
-        label: 'Hotels & Lodging (Cash)',
+        label: 'Hotels & Stays (Cash)',
         amountUSD: budget.lodgingCashUSD,
         pct: Math.round((budget.lodgingCashUSD / total) * 100),
         color: 'bg-[#C85A32]',
@@ -115,9 +114,38 @@ export default function BudgetTab({ state, liveSync, actions }) {
     setDraft((d) => ({ ...d, title: '', amountUSD: '' }));
   };
 
+  const startEditReceipt = (ex) => {
+    setEditingExId(ex.id);
+    setEditDraft({
+      title: ex.title,
+      amountUSD: String(ex.amountUSD),
+      dayId: ex.dayId,
+      category: ex.category || 'Dining',
+      paidBy: ex.paidBy,
+      splitMode: ex.splitMode || 'equal',
+    });
+  };
+
+  const saveEditReceipt = (e) => {
+    e.preventDefault();
+    if (!editingExId || !editDraft) return;
+    const amt = parseFloat(editDraft.amountUSD);
+    if (!editDraft.title.trim() || !amt || amt <= 0) return;
+    actions.updateExpense?.(editingExId, {
+      title: editDraft.title.trim(),
+      amountUSD: amt,
+      dayId: editDraft.dayId,
+      category: editDraft.category,
+      paidBy: editDraft.paidBy,
+      splitMode: editDraft.splitMode,
+    });
+    setEditingExId(null);
+    setEditDraft(null);
+  };
+
   const handleSaveCap = (e) => {
     e.preventDefault();
-    const val = Math.max(500, Number(capInput) || 5500);
+    const val = Math.max(500, Number(capInput) || 4500);
     actions.updateBudgetCap?.(val);
     setEditingCap(false);
   };
@@ -125,17 +153,14 @@ export default function BudgetTab({ state, liveSync, actions }) {
   const handleCopySettlementText = () => {
     const lines = [
       `💸 ${state.tripTitle} — Expense Split Summary`,
-      `Total Logged Receipts: ${formatMoney(
-        budget.totalActualLoggedUSD,
-        state.currency
-      )}`,
+      `Total Logged Receipts: ${formatMoney(budget.totalActualLoggedUSD, state.currency)}`,
       '',
       ...settlement.balances.map(
         (b) =>
-          `• ${b.name}: Paid ${formatMoney(
-            b.paidUSD,
+          `• ${b.name}: Paid ${formatMoney(b.paidUSD, state.currency)} (Share ${formatMoney(
+            b.shareUSD,
             state.currency
-          )} (Share ${formatMoney(b.shareUSD, state.currency)})`
+          )})`
       ),
       '',
       settlement.transfers.length === 0
@@ -143,10 +168,9 @@ export default function BudgetTab({ state, liveSync, actions }) {
         : 'Recommended Transfers:',
       ...settlement.transfers.map(
         (tr) =>
-          `→ ${tr.fromName} sends ${tr.toName} ${formatMoney(
-            tr.amountUSD,
-            state.currency
-          )}${tr.settled ? ' [Settled ✓]' : ''}`
+          `→ ${tr.fromName} sends ${tr.toName} ${formatMoney(tr.amountUSD, state.currency)}${
+            tr.settled ? ' [Settled ✓]' : ''
+          }`
       ),
     ];
 
@@ -162,9 +186,14 @@ export default function BudgetTab({ state, liveSync, actions }) {
   const getTravelerName = (id) =>
     state.travelers.find((t) => t.id === id)?.name || 'Traveler';
 
+  const activeCurrencyNote =
+    state.currency !== 'USD' && FX_RATES[state.currency]
+      ? ` · 1 USD = ${FX_SYMBOLS[state.currency]}${FX_RATES[state.currency]} ${state.currency}`
+      : '';
+
   return (
     <div className="space-y-5">
-      {/* 0. LIVE FX RATE BAR */}
+      {/* 0. LIVE GLOBAL FX RATE BAR */}
       <div className="rounded-2xl bg-white border border-[#E7E1D6] px-4 py-2.5 shadow-xs flex flex-wrap items-center justify-between gap-2 text-xs">
         <div className="flex flex-wrap items-center gap-2">
           <span
@@ -179,12 +208,12 @@ export default function BudgetTab({ state, liveSync, actions }) {
                 liveSync?.fxLive ? 'bg-emerald-600' : 'bg-slate-400'
               }`}
             />
-            {liveSync?.fxLive
-              ? `Live ECB FX (${liveSync.fxDate})`
-              : 'Baseline FX Rates'}
+            {liveSync?.fxLive ? `Live ECB FX (${liveSync.fxDate})` : 'Baseline FX Rates'}
           </span>
           <span className="font-bold text-[#16322B]">
-            $1 USD = £{FX_RATES.GBP} GBP · €{FX_RATES.EUR} EUR
+            $1 USD = £{FX_RATES.GBP} GBP · €{FX_RATES.EUR} EUR · C${FX_RATES.CAD} CAD · A$
+            {FX_RATES.AUD} AUD · ¥{FX_RATES.JPY} JPY
+            {state.currency === 'CHF' || state.currency === 'MXN' ? activeCurrencyNote : ''}
           </span>
         </div>
         {actions.syncLiveData && (
@@ -193,9 +222,7 @@ export default function BudgetTab({ state, liveSync, actions }) {
             onClick={actions.syncLiveData}
             className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-[#FAF8F4] border border-[#E7E1D6] hover:border-[#16322B] text-[11px] font-extrabold text-[#16322B]"
           >
-            <RefreshCw
-              className={`h-3 w-3 ${liveSync?.syncing ? 'animate-spin' : ''}`}
-            />
+            <RefreshCw className={`h-3 w-3 ${liveSync?.syncing ? 'animate-spin' : ''}`} />
             Refresh Live FX
           </button>
         )}
@@ -212,8 +239,8 @@ export default function BudgetTab({ state, liveSync, actions }) {
             {formatMoney(budget.totalEstimatedCashUSD, state.currency)}
           </div>
           <div className="text-xs text-emerald-100/90 mt-0.5">
-            {formatMoney(budget.perAdultEstimatedUSD, state.currency)} / adult (
-            {budget.adults} adults)
+            {formatMoney(budget.perAdultEstimatedUSD, state.currency)} / adult ({budget.adults}{' '}
+            adult{budget.adults > 1 ? 's' : ''})
           </div>
         </div>
 
@@ -226,8 +253,7 @@ export default function BudgetTab({ state, liveSync, actions }) {
             {budget.totalPointsBurned.toLocaleString()} pts
           </div>
           <div className="text-xs text-emerald-700 font-bold mt-0.5">
-            Saves {formatMoney(budget.cashSavedByPointsUSD, state.currency)} in
-            hotel cash
+            Saves {formatMoney(budget.cashSavedByPointsUSD, state.currency)} in hotel cash
           </div>
         </div>
 
@@ -253,14 +279,14 @@ export default function BudgetTab({ state, liveSync, actions }) {
             {formatMoney(budget.totalActualLoggedUSD, state.currency)}
           </div>
           <div className="text-xs text-[#6B726E] mt-0.5">
-            {(state.expenses || []).length} receipts tracked live
+            {(state.expenses || []).length} receipt{(state.expenses || []).length === 1 ? '' : 's'}{' '}
+            tracked live
           </div>
         </div>
       </div>
 
       {/* 2. TARGET BUDGET CAP & VISUAL SPEND BREAKDOWN CHART */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        {/* Target Budget Cap Gauge */}
         <div className="lg:col-span-5 rounded-2xl bg-white border border-[#E7E1D6] p-4 sm:p-5 shadow-sm flex flex-col justify-between gap-3">
           <div className="flex items-start justify-between gap-2">
             <div>
@@ -269,8 +295,7 @@ export default function BudgetTab({ state, liveSync, actions }) {
                 <span>Target Trip Budget Cap</span>
               </h3>
               <p className="text-xs text-[#6B726E] mt-0.5">
-                Track estimated cash spend against your personal comfort
-                ceiling.
+                Track estimated cash spend against your personal comfort ceiling.
               </p>
             </div>
             {!editingCap && (
@@ -341,16 +366,13 @@ export default function BudgetTab({ state, liveSync, actions }) {
                 {overCapUSD > 0 ? (
                   <span className="text-rose-700 inline-flex items-center gap-1">
                     <AlertTriangle className="h-3.5 w-3.5" />
-                    Over target cap by {formatMoney(
-                      overCapUSD,
-                      state.currency
-                    )}{' '}
-                    — try toggling a hotel to Points below!
+                    Over target cap by {formatMoney(overCapUSD, state.currency)} — try toggling a
+                    hotel to Points below!
                   </span>
                 ) : (
                   <span className="text-emerald-800">
-                    ✓ {formatMoney(Math.abs(overCapUSD), state.currency)}{' '}
-                    comfortably under your target budget cap.
+                    ✓ {formatMoney(Math.abs(overCapUSD), state.currency)} comfortably under your
+                    target budget cap.
                   </span>
                 )}
               </div>
@@ -358,7 +380,6 @@ export default function BudgetTab({ state, liveSync, actions }) {
           )}
         </div>
 
-        {/* Visual Category Breakdown Bar Chart */}
         <div className="lg:col-span-7 rounded-2xl bg-white border border-[#E7E1D6] p-4 sm:p-5 shadow-sm space-y-3">
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-extrabold text-[#16322B] flex items-center gap-1.5">
@@ -370,7 +391,6 @@ export default function BudgetTab({ state, liveSync, actions }) {
             </span>
           </div>
 
-          {/* Stacked Proportion Bar */}
           <div className="h-3.5 rounded-full overflow-hidden flex bg-[#E7E1D6]">
             {categoryBreakdown.map((cat) => (
               <div
@@ -389,18 +409,12 @@ export default function BudgetTab({ state, liveSync, actions }) {
                 className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#FAF8F4] border border-[#E7E1D6] text-xs"
               >
                 <div className="flex items-center gap-2 min-w-0">
-                  <span
-                    className={`h-2.5 w-2.5 rounded-full shrink-0 ${cat.color}`}
-                  />
-                  <span className="font-bold text-[#16322B] truncate">
-                    {cat.label}
-                  </span>
+                  <span className={`h-2.5 w-2.5 rounded-full shrink-0 ${cat.color}`} />
+                  <span className="font-bold text-[#16322B] truncate">{cat.label}</span>
                 </div>
                 <div className="shrink-0 font-extrabold text-[#16322B]">
                   {formatMoney(cat.amountUSD, state.currency)}{' '}
-                  <span className="text-[10px] font-bold text-[#6B726E]">
-                    ({cat.pct}%)
-                  </span>
+                  <span className="text-[10px] font-bold text-[#6B726E]">({cat.pct}%)</span>
                 </div>
               </div>
             ))}
@@ -408,15 +422,14 @@ export default function BudgetTab({ state, liveSync, actions }) {
         </div>
       </div>
 
-      {/* 3. POINTS & LOYALTY VALUE OPTIMIZER */}
+      {/* 3. POINTS & LOYALTY VALUE OPTIMIZER (Supports Custom Airbnbs/B&Bs Cleanly) */}
       <div className="rounded-2xl bg-white border border-[#E7E1D6] p-4 sm:p-5 shadow-sm space-y-3">
         <div>
           <h3 className="text-base font-extrabold text-[#16322B]">
-            Points & Loyalty Value Optimizer (Cash vs. Points)
+            Stays & Points Value Optimizer (Cash vs. Points)
           </h3>
           <p className="text-xs text-[#6B726E]">
-            Toggle any hotel stay between Cash and Points to update your total
-            trip cash budget instantly.
+            Toggle loyalty hotels between Cash and Points, or view your Custom Airbnb / B&B totals.
           </p>
         </div>
 
@@ -431,36 +444,55 @@ export default function BudgetTab({ state, liveSync, actions }) {
                   <span>
                     {hb.cityName} · {hb.nights} nt
                   </span>
-                  <span className="text-amber-800 font-extrabold">
-                    {hb.cpp}¢/pt
-                  </span>
+                  {hb.canUsePoints ? (
+                    <span className="text-amber-800 font-extrabold">{hb.cpp}¢/pt</span>
+                  ) : (
+                    <span className="text-[#C85A32] font-extrabold">
+                      {hb.hotel.loyaltyProgram || 'Custom Stay'}
+                    </span>
+                  )}
                 </div>
                 <div className="text-sm font-extrabold text-[#16322B] mt-0.5">
                   {hb.hotel.name}
                 </div>
                 <div className="text-xs text-[#6B726E] mt-1">
-                  {formatMoney(hb.totalCash, state.currency)} cash vs.{' '}
-                  <strong>{hb.totalPoints.toLocaleString()} pts</strong>
+                  {formatMoney(hb.totalCash, state.currency)} cash
+                  {hb.canUsePoints && (
+                    <>
+                      {' '}
+                      vs. <strong>{hb.totalPoints.toLocaleString()} pts</strong>
+                    </>
+                  )}
                 </div>
-                <div className="text-[11px] font-bold text-emerald-800 mt-1">
-                  {hb.verdict} · +{formatMoney(hb.perkValueUSD, state.currency)}{' '}
-                  perks
-                </div>
+                {hb.canUsePoints && (
+                  <div className="text-[11px] font-bold text-emerald-800 mt-1">
+                    {hb.verdict}
+                    {hb.perkValueUSD > 0
+                      ? ` · +${formatMoney(hb.perkValueUSD, state.currency)} perks`
+                      : ''}
+                  </div>
+                )}
               </div>
 
-              <button
-                type="button"
-                onClick={() => actions.toggleCityPayMode(hb.cityId)}
-                className={`w-full py-1.5 rounded-xl text-xs font-extrabold border transition ${
-                  hb.payMode === 'points'
-                    ? 'bg-[#16322B] text-white border-[#16322B]'
-                    : 'bg-white text-[#16322B] border-[#E7E1D6] hover:border-[#16322B]'
-                }`}
-              >
-                {hb.payMode === 'points'
-                  ? 'Burning Points ✓ (Switch to Cash)'
-                  : 'Paying Cash (Burn Points)'}
-              </button>
+              {hb.canUsePoints ? (
+                <button
+                  type="button"
+                  onClick={() => actions.toggleCityPayMode(hb.cityId)}
+                  className={`w-full py-1.5 rounded-xl text-xs font-extrabold border transition ${
+                    hb.payMode === 'points'
+                      ? 'bg-[#16322B] text-white border-[#16322B]'
+                      : 'bg-white text-[#16322B] border-[#E7E1D6] hover:border-[#16322B]'
+                  }`}
+                >
+                  {hb.payMode === 'points'
+                    ? 'Burning Points ✓ (Switch to Cash)'
+                    : 'Paying Cash (Burn Points)'}
+                </button>
+              ) : (
+                <div className="w-full py-1.5 px-2.5 rounded-xl bg-white border border-[#E7E1D6] text-center text-[11px] font-bold text-[#6B726E]">
+                  Direct Cash Stay (Swap on Trip tab)
+                </div>
+              )}
             </div>
           ))}
         </div>
@@ -473,8 +505,8 @@ export default function BudgetTab({ state, liveSync, actions }) {
             Estimated vs. Actual Spend by Day
           </h3>
           <p className="text-xs text-[#6B726E]">
-            Activities & dining estimates automatically account for Divide &
-            Conquer parallel tracks.
+            Live estimates reflect inline stop cost overrides, custom stops, and Divide & Conquer
+            tracks.
           </p>
         </div>
 
@@ -482,15 +514,11 @@ export default function BudgetTab({ state, liveSync, actions }) {
           {budget.dayRows.map((row) => {
             const pct =
               row.estimatedUSD > 0
-                ? Math.min(
-                    100,
-                    Math.round((row.actualUSD / row.estimatedUSD) * 100)
-                  )
+                ? Math.min(100, Math.round((row.actualUSD / row.estimatedUSD) * 100))
                 : row.actualUSD > 0
                 ? 100
                 : 0;
-            const overBudget =
-              row.actualUSD > row.estimatedUSD && row.estimatedUSD > 0;
+            const overBudget = row.actualUSD > row.estimatedUSD && row.estimatedUSD > 0;
             return (
               <div
                 key={row.dayId}
@@ -500,11 +528,7 @@ export default function BudgetTab({ state, liveSync, actions }) {
                   <span>
                     Day {row.dayNum} · {row.city}
                   </span>
-                  <span
-                    className={
-                      overBudget ? 'text-rose-700' : 'text-emerald-800'
-                    }
-                  >
+                  <span className={overBudget ? 'text-rose-700' : 'text-emerald-800'}>
                     {formatMoney(row.actualUSD, state.currency)} /{' '}
                     {formatMoney(row.estimatedUSD, state.currency)}
                   </span>
@@ -521,14 +545,8 @@ export default function BudgetTab({ state, liveSync, actions }) {
                   {row.actualUSD === 0
                     ? 'No receipts logged yet'
                     : overBudget
-                    ? `Over estimate by ${formatMoney(
-                        row.varianceUSD,
-                        state.currency
-                      )}`
-                    : `${formatMoney(
-                        Math.abs(row.varianceUSD),
-                        state.currency
-                      )} remaining under est.`}
+                    ? `Over estimate by ${formatMoney(row.varianceUSD, state.currency)}`
+                    : `${formatMoney(Math.abs(row.varianceUSD), state.currency)} remaining under est.`}
                 </div>
               </div>
             );
@@ -536,16 +554,15 @@ export default function BudgetTab({ state, liveSync, actions }) {
         </div>
       </div>
 
-      {/* 5. ACTUAL SPEND LEDGER & LIVE EXPENSE SETTLEMENT + 1-TAP VENMO TEXT COPY */}
+      {/* 5. ACTUAL SPEND LEDGER (WITH INLINE EDITING!) & LIVE SETTLEMENT */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
         <div className="lg:col-span-7 rounded-2xl bg-white border border-[#E7E1D6] p-4 sm:p-5 shadow-sm space-y-4">
           <div>
             <h3 className="text-base font-extrabold text-[#16322B]">
-              Actual Spend Ledger (Log Real Receipts)
+              Actual Spend Ledger (Log & Edit Real Receipts)
             </h3>
             <p className="text-xs text-[#6B726E]">
-              Record real-time expenses on the road and split equally or mark as
-              personal.
+              Record expenses on the road and tap the pencil icon anytime to fix amounts or splits.
             </p>
           </div>
 
@@ -565,9 +582,7 @@ export default function BudgetTab({ state, liveSync, actions }) {
               min="1"
               step="0.01"
               value={draft.amountUSD}
-              onChange={(e) =>
-                setDraft({ ...draft, amountUSD: e.target.value })
-              }
+              onChange={(e) => setDraft({ ...draft, amountUSD: e.target.value })}
               placeholder="USD ($)"
               className="col-span-1 px-2.5 py-2 rounded-lg border border-[#E7E1D6] bg-white text-xs font-bold text-[#16322B]"
             />
@@ -607,9 +622,7 @@ export default function BudgetTab({ state, liveSync, actions }) {
             </select>
             <select
               value={draft.splitMode}
-              onChange={(e) =>
-                setDraft({ ...draft, splitMode: e.target.value })
-              }
+              onChange={(e) => setDraft({ ...draft, splitMode: e.target.value })}
               className="col-span-1 px-2 py-2 rounded-lg border border-[#E7E1D6] bg-white text-xs font-bold text-[#16322B]"
             >
               <option value="equal">Split Equal</option>
@@ -623,40 +636,154 @@ export default function BudgetTab({ state, liveSync, actions }) {
             </button>
           </form>
 
-          <div className="space-y-2 max-h-80 overflow-y-auto">
-            {(state.expenses || []).map((ex) => {
-              const dayObj = state.days.find((d) => d.id === ex.dayId);
-              return (
-                <div
-                  key={ex.id}
-                  className="flex items-center justify-between gap-2 p-3 rounded-xl border border-[#E7E1D6] bg-[#FAF8F4]/50"
-                >
-                  <div>
-                    <div className="text-xs font-extrabold text-[#16322B]">
-                      {ex.title}
-                    </div>
-                    <div className="text-[11px] text-[#6B726E]">
-                      Day {dayObj?.dayNum || '?'} · {ex.category} · Paid by{' '}
-                      <strong>{getTravelerName(ex.paidBy)}</strong> ·{' '}
-                      {ex.splitMode === 'personal' ? 'Personal' : 'Split Equal'}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <span className="text-xs font-extrabold text-[#16322B]">
-                      {formatMoney(ex.amountUSD, state.currency)}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => actions.deleteExpense(ex.id)}
-                      className="p-1 text-rose-600 hover:bg-rose-50 rounded-lg"
-                      title="Delete receipt"
+          <div className="space-y-2 max-h-96 overflow-y-auto">
+            {(state.expenses || []).length === 0 ? (
+              <div className="p-4 rounded-xl bg-[#FAF8F4] border border-dashed border-[#D6CFC2] text-center text-xs text-[#6B726E]">
+                No receipts logged yet — add your first trip expense above!
+              </div>
+            ) : (
+              (state.expenses || []).map((ex) => {
+                const dayObj = state.days.find((d) => d.id === ex.dayId);
+                const isEditing = editingExId === ex.id && editDraft;
+
+                if (isEditing) {
+                  return (
+                    <form
+                      key={ex.id}
+                      onSubmit={saveEditReceipt}
+                      className="p-3 rounded-xl border-2 border-[#16322B]/40 bg-amber-50/40 space-y-2"
                     >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
+                      <div className="grid grid-cols-2 sm:grid-cols-6 gap-2">
+                        <input
+                          type="text"
+                          required
+                          value={editDraft.title}
+                          onChange={(e) =>
+                            setEditDraft({ ...editDraft, title: e.target.value })
+                          }
+                          className="col-span-2 sm:col-span-3 px-2.5 py-1.5 rounded-lg border border-[#E7E1D6] bg-white text-xs font-bold text-[#16322B]"
+                        />
+                        <input
+                          type="number"
+                          required
+                          min="0.01"
+                          step="0.01"
+                          value={editDraft.amountUSD}
+                          onChange={(e) =>
+                            setEditDraft({ ...editDraft, amountUSD: e.target.value })
+                          }
+                          className="col-span-1 px-2.5 py-1.5 rounded-lg border border-[#E7E1D6] bg-white text-xs font-bold text-[#16322B]"
+                        />
+                        <select
+                          value={editDraft.dayId}
+                          onChange={(e) =>
+                            setEditDraft({ ...editDraft, dayId: e.target.value })
+                          }
+                          className="col-span-1 sm:col-span-2 px-2 py-1.5 rounded-lg border border-[#E7E1D6] bg-white text-xs font-bold text-[#16322B]"
+                        >
+                          {state.days.map((d) => (
+                            <option key={d.id} value={d.id}>
+                              Day {d.dayNum} ({d.city})
+                            </option>
+                          ))}
+                        </select>
+                        <select
+                          value={editDraft.category}
+                          onChange={(e) =>
+                            setEditDraft({ ...editDraft, category: e.target.value })
+                          }
+                          className="col-span-1 sm:col-span-2 px-2 py-1.5 rounded-lg border border-[#E7E1D6] bg-white text-xs font-bold text-[#16322B]"
+                        >
+                          {EXPENSE_CATEGORIES.map((c) => (
+                            <option key={c} value={c}>
+                              {c}
+                            </option>
+                          ))}
+                        </select>
+                        <select
+                          value={editDraft.paidBy}
+                          onChange={(e) =>
+                            setEditDraft({ ...editDraft, paidBy: e.target.value })
+                          }
+                          className="col-span-1 sm:col-span-2 px-2 py-1.5 rounded-lg border border-[#E7E1D6] bg-white text-xs font-bold text-[#16322B]"
+                        >
+                          {state.travelers.map((t) => (
+                            <option key={t.id} value={t.id}>
+                              Paid by: {t.name}
+                            </option>
+                          ))}
+                        </select>
+                        <select
+                          value={editDraft.splitMode}
+                          onChange={(e) =>
+                            setEditDraft({ ...editDraft, splitMode: e.target.value })
+                          }
+                          className="col-span-2 px-2 py-1.5 rounded-lg border border-[#E7E1D6] bg-white text-xs font-bold text-[#16322B]"
+                        >
+                          <option value="equal">Split Equal</option>
+                          <option value="personal">Personal</option>
+                        </select>
+                      </div>
+                      <div className="flex justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingExId(null);
+                            setEditDraft(null);
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#E7E1D6] bg-white text-[11px] font-bold text-[#6B726E]"
+                        >
+                          <X className="h-3 w-3" /> Cancel
+                        </button>
+                        <button
+                          type="submit"
+                          className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-[#16322B] text-white text-[11px] font-extrabold"
+                        >
+                          <Check className="h-3 w-3" /> Save Receipt
+                        </button>
+                      </div>
+                    </form>
+                  );
+                }
+
+                return (
+                  <div
+                    key={ex.id}
+                    className="flex items-center justify-between gap-2 p-3 rounded-xl border border-[#E7E1D6] bg-[#FAF8F4]/50"
+                  >
+                    <div>
+                      <div className="text-xs font-extrabold text-[#16322B]">{ex.title}</div>
+                      <div className="text-[11px] text-[#6B726E]">
+                        Day {dayObj?.dayNum || '?'} · {ex.category} · Paid by{' '}
+                        <strong>{getTravelerName(ex.paidBy)}</strong> ·{' '}
+                        {ex.splitMode === 'personal' ? 'Personal' : 'Split Equal'}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span className="text-xs font-extrabold text-[#16322B] mr-1">
+                        {formatMoney(ex.amountUSD, state.currency)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => startEditReceipt(ex)}
+                        className="p-1.5 text-[#16322B] hover:bg-white rounded-lg border border-transparent hover:border-[#E7E1D6]"
+                        title="Edit receipt"
+                      >
+                        <Edit3 className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => actions.deleteExpense(ex.id)}
+                        className="p-1.5 text-rose-600 hover:bg-rose-50 rounded-lg"
+                        title="Delete receipt"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                   </div>
-                </div>
-              );
-            })}
+                );
+              })
+            )}
           </div>
         </div>
 
@@ -696,9 +823,7 @@ export default function BudgetTab({ state, liveSync, actions }) {
                 className="flex items-center justify-between p-3 rounded-xl bg-[#FAF8F4] border border-[#E7E1D6]"
               >
                 <div>
-                  <div className="text-xs font-extrabold text-[#16322B]">
-                    {b.name}
-                  </div>
+                  <div className="text-xs font-extrabold text-[#16322B]">{b.name}</div>
                   <div className="text-[11px] text-[#6B726E]">
                     Paid {formatMoney(b.paidUSD, state.currency)} · Share{' '}
                     {formatMoney(b.shareUSD, state.currency)}
@@ -724,9 +849,7 @@ export default function BudgetTab({ state, liveSync, actions }) {
           </div>
 
           <div className="pt-2 border-t border-[#E7E1D6] space-y-2">
-            <div className="text-xs font-extrabold text-[#16322B]">
-              Recommended Transfers
-            </div>
+            <div className="text-xs font-extrabold text-[#16322B]">Recommended Transfers</div>
             {settlement.transfers.length === 0 ? (
               <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-bold text-emerald-900">
                 ✓ Everyone is completely settled up!
