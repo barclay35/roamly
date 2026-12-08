@@ -1,6 +1,7 @@
 // ============================================================================
-// Roamly v35.5 (Hardened) — Secret-Free Environment Config, Stronger Unguessable
-// Invite Codes (ROAM-XXXX-XXXX), Complete Auth & Collaborative Cloud Sync
+// Roamly v35.7 — Secret-Free Environment Config, Portable Account-Level
+// Traveler Profiles (Save, Transfer & Auto-Connect to Invited Itineraries),
+// Unguessable Invite Codes (ROAM-XXXX-XXXX) & Real-Time Cloud Sync
 // File: src/utils/cloudSync.js
 // ============================================================================
 
@@ -104,7 +105,7 @@ const friendlyAuthError = (err) => {
 
 /**
  * Generates a cryptographically strong, unguessable 8-character invite code
- * (e.g., "ROAM-7K2P-9M4X" -> >1.09 trillion combinations) so nobody can guess trips.
+ * (e.g., "ROAM-7K2P-9M4X" -> >1.09 trillion combinations).
  */
 export const generateTripInviteCode = () => {
   const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -144,6 +145,177 @@ export const readCloudTripCodeFromUrl = () => {
   } catch (_err) {
     return null;
   }
+};
+
+// ----------------------------------------------------------------------------
+// PORTABLE TRAVELER PROFILE TRANSFER (ENCODE / DECODE / CONNECT TO ITINERARY)
+// ----------------------------------------------------------------------------
+const utf8ToBase64Url = (str) => {
+  const bytes = new TextEncoder().encode(str);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+};
+
+const base64UrlToUtf8 = (b64) => {
+  const norm = b64.replace(/-/g, '+').replace(/_/g, '/');
+  const padded = norm + '='.repeat((4 - (norm.length % 4)) % 4);
+  const binary = atob(padded);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new TextDecoder().decode(bytes);
+};
+
+export const normalizePortableProfile = (raw = {}, user = null) => {
+  const name =
+    String(raw?.name || user?.displayName || '').trim() || 'Roamly Traveler';
+  return {
+    name,
+    role: raw?.role || 'Traveler',
+    pace: raw?.pace || 'Balanced',
+    rhythm: raw?.rhythm || 'Mid-Morning',
+    budgetTier: raw?.budgetTier || 'Upscale',
+    interests:
+      Array.isArray(raw?.interests) && raw.interests.length
+        ? raw.interests
+        : ['History', 'Views', 'Foodie'],
+    foodGenres:
+      Array.isArray(raw?.foodGenres) && raw.foodGenres.length
+        ? raw.foodGenres
+        : ['Scottish', 'Coffee'],
+    dietary:
+      Array.isArray(raw?.dietary) && raw.dietary.length
+        ? raw.dietary
+        : ['No Restrictions'],
+    styleSummary:
+      String(raw?.styleSummary || '').trim() ||
+      `${raw?.pace || 'Balanced'} ${(raw?.rhythm || 'Mid-Morning').toLowerCase()} traveler.`,
+    seatPref: raw?.seatPref || 'Window',
+    passportExpiry: raw?.passportExpiry || '',
+    ktn: raw?.ktn || '',
+    etaStatus: raw?.etaStatus || 'Not Applied',
+    updatedAt: raw?.updatedAt || new Date().toISOString(),
+  };
+};
+
+/**
+ * Encodes a Traveler Profile into a compact, transferable token ("ROAMLY-PROFILE:...")
+ * so users can move their profile between accounts or share it into any trip.
+ */
+export const encodePortableProfile = (profile) => {
+  const clean = normalizePortableProfile(profile);
+  const payload = {
+    v: 1,
+    name: clean.name,
+    pace: clean.pace,
+    rhythm: clean.rhythm,
+    budgetTier: clean.budgetTier,
+    interests: clean.interests,
+    foodGenres: clean.foodGenres,
+    dietary: clean.dietary,
+    styleSummary: clean.styleSummary,
+    seatPref: clean.seatPref,
+  };
+  return `ROAMLY-PROFILE:${utf8ToBase64Url(JSON.stringify(payload))}`;
+};
+
+/**
+ * Decodes either a "ROAMLY-PROFILE:..." transfer token or raw profile JSON.
+ */
+export const decodePortableProfile = (rawInput = '') => {
+  const text = String(rawInput || '').trim();
+  if (!text) return null;
+  try {
+    let parsed = null;
+    if (text.startsWith('ROAMLY-PROFILE:')) {
+      const token = text.slice('ROAMLY-PROFILE:'.length).trim();
+      parsed = JSON.parse(base64UrlToUtf8(token));
+    } else if (text.startsWith('{')) {
+      parsed = JSON.parse(text);
+    }
+    if (!parsed || typeof parsed !== 'object') return null;
+    if (!parsed.name && !Array.isArray(parsed.interests)) return null;
+    return normalizePortableProfile(parsed);
+  } catch (_err) {
+    return null;
+  }
+};
+
+/**
+ * Connects a signed-in user's portable Traveler Profile directly into any
+ * itinerary's `travelers` roster (updates existing match, claims a clean-slate
+ * placeholder, or adds them as an invited Co-Traveler with full quiz preferences).
+ */
+export const connectProfileToTripTravelers = (
+  travelers = [],
+  user = null,
+  profile = null,
+  defaultRole = 'Co-Traveler'
+) => {
+  if (!user && !profile) {
+    return { travelers, changed: false, mode: 'none' };
+  }
+  const list = Array.isArray(travelers) ? travelers : [];
+  const norm = normalizePortableProfile(profile || {}, user);
+  const userEmailLower = (user?.email || '').trim().toLowerCase();
+
+  const buildMerged = (existing = {}) => ({
+    id:
+      existing.id ||
+      (user?.uid ? `t_${user.uid.slice(0, 8)}` : `t_${Date.now().toString().slice(-6)}`),
+    uid: user?.uid || existing.uid || null,
+    email: user?.email || existing.email || '',
+    photoURL: user?.photoURL || existing.photoURL || '',
+    name: norm.name,
+    role: existing.role || defaultRole,
+    pace: norm.pace,
+    rhythm: norm.rhythm,
+    budgetTier: norm.budgetTier,
+    interests: norm.interests,
+    foodGenres: norm.foodGenres,
+    dietary: norm.dietary,
+    styleSummary: norm.styleSummary,
+    seatPref: norm.seatPref || existing.seatPref || 'Window',
+    passportExpiry: existing.passportExpiry || norm.passportExpiry || '',
+    ktn: existing.ktn || norm.ktn || '',
+    etaStatus: existing.etaStatus || norm.etaStatus || 'Not Applied',
+  });
+
+  // 1. Match by uid or email if user is already in this itinerary
+  const existingIdx = list.findIndex(
+    (t) =>
+      (user?.uid && t.uid === user.uid) ||
+      (userEmailLower && (t.email || '').trim().toLowerCase() === userEmailLower)
+  );
+  if (existingIdx >= 0) {
+    const next = list.map((t, idx) => (idx === existingIdx ? buildMerged(t) : t));
+    return { travelers: next, changed: true, mode: 'updated' };
+  }
+
+  // 2. Claim single unlinked placeholder ('Lead Traveler' / 't_owner') on a fresh canvas
+  const placeholderIdx = list.findIndex(
+    (t) =>
+      !t.uid &&
+      (t.id === 't_owner' ||
+        t.name === 'Lead Traveler' ||
+        (list.length === 1 && !t.email))
+  );
+  if (placeholderIdx >= 0 && list.length === 1) {
+    const next = list.map((t, idx) =>
+      idx === placeholderIdx
+        ? buildMerged({ ...t, role: t.role || 'Lead Planner' })
+        : t
+    );
+    return { travelers: next, changed: true, mode: 'claimed' };
+  }
+
+  // 3. Append user with their full portable profile into an invited itinerary!
+  const added = buildMerged({ role: defaultRole });
+  return { travelers: [...list, added], changed: true, mode: 'added' };
 };
 
 // ----------------------------------------------------------------------------
@@ -236,8 +408,47 @@ export const signOutGoogleAccount = async () => {
 export const signOutAccount = signOutGoogleAccount;
 
 // ----------------------------------------------------------------------------
-// USER PROFILE: SAVED CLOUD TRIPS ROSTER
+// USER PROFILE: ACCOUNT-LEVEL PORTABLE TRAVELER PROFILE & SAVED TRIPS ROSTER
 // ----------------------------------------------------------------------------
+export const fetchUserProfileOnce = async (uid) => {
+  const { db } = getServices();
+  if (!db || !uid) {
+    return { travelerProfile: null, onboardingCompleted: false, trips: [] };
+  }
+  const snap = await getDoc(doc(db, 'users', uid));
+  if (!snap.exists()) {
+    return { travelerProfile: null, onboardingCompleted: false, trips: [] };
+  }
+  const data = snap.data() || {};
+  return {
+    travelerProfile: data.travelerProfile || null,
+    onboardingCompleted: Boolean(data.onboardingCompleted || data.travelerProfile),
+    trips: Array.isArray(data.trips) ? data.trips : [],
+  };
+};
+
+export const saveUserTravelerProfile = async (user, rawProfile) => {
+  const { db } = getServices();
+  const normalized = normalizePortableProfile(rawProfile, user);
+  if (!db || !user?.uid) return normalized;
+
+  const userRef = doc(db, 'users', user.uid);
+  await setDoc(
+    userRef,
+    {
+      uid: user.uid,
+      displayName: normalized.name || user.displayName,
+      email: user.email,
+      photoURL: user.photoURL || '',
+      onboardingCompleted: true,
+      travelerProfile: sanitizeForFirestore(normalized),
+      profileUpdatedAt: new Date().toISOString(),
+    },
+    { merge: true }
+  );
+  return normalized;
+};
+
 const recordTripOnUserProfile = async (db, user, tripId, tripTitle, role = 'Editor') => {
   const userRef = doc(db, 'users', user.uid);
   const snap = await getDoc(userRef);
@@ -278,13 +489,8 @@ const removeTripFromUserProfile = async (db, uid, tripId) => {
 };
 
 export const fetchUserTripsOnce = async (uid) => {
-  const { db } = getServices();
-  if (!db || !uid) return [];
-  const snap = await getDoc(doc(db, 'users', uid));
-  if (snap.exists() && Array.isArray(snap.data().trips)) {
-    return snap.data().trips;
-  }
-  return [];
+  const info = await fetchUserProfileOnce(uid);
+  return info.trips;
 };
 
 export const subscribeToUserTrips = (uid, onTrips, onError) => {
@@ -350,7 +556,7 @@ export const createSharedCloudTrip = async (user, tripState) => {
   return tripId;
 };
 
-export const joinSharedCloudTrip = async (user, rawCode) => {
+export const joinSharedCloudTrip = async (user, rawCode, userProfile = null) => {
   const { db } = getServices();
   if (!db || !user) throw new Error('Please sign in first.');
 
@@ -370,10 +576,11 @@ export const joinSharedCloudTrip = async (user, rawCode) => {
   const alreadyMember = existingCollabs.some((c) => c.uid === user.uid);
   const nowIso = new Date().toISOString();
 
+  // Step 1: Add to memberUids & collaborators first (satisfies strict Firestore join rule!)
   if (!alreadyMember) {
     const newMember = {
       uid: user.uid,
-      displayName: user.displayName,
+      displayName: userProfile?.name || user.displayName,
       email: user.email,
       photoURL: user.photoURL || '',
       role: 'Editor',
@@ -389,18 +596,67 @@ export const joinSharedCloudTrip = async (user, rawCode) => {
     );
   }
 
+  // Step 2: If the user has a portable Traveler Profile, automatically connect it into this trip's travelers!
+  let resolvedTripData = data.tripData;
+  let profileConnectedMode = 'none';
+  if (userProfile && resolvedTripData && Array.isArray(resolvedTripData.travelers)) {
+    const merged = connectProfileToTripTravelers(
+      resolvedTripData.travelers,
+      user,
+      userProfile,
+      data.ownerUid === user.uid ? 'Lead Planner' : 'Co-Traveler'
+    );
+    if (merged.changed) {
+      profileConnectedMode = merged.mode;
+      const activityEntry =
+        merged.mode === 'added'
+          ? {
+              id: `act_join_${Date.now()}`,
+              at: nowIso,
+              by: userProfile.name || user.displayName,
+              text: 'connected their portable Traveler Profile to this itinerary',
+            }
+          : null;
+
+      resolvedTripData = {
+        ...resolvedTripData,
+        travelers: merged.travelers,
+        activityLog: activityEntry
+          ? [activityEntry, ...(resolvedTripData.activityLog || [])].slice(0, 30)
+          : resolvedTripData.activityLog || [],
+      };
+
+      await setDoc(
+        tripRef,
+        {
+          tripData: sanitizeForFirestore(resolvedTripData),
+          lastEditedBy: {
+            uid: user.uid,
+            name: userProfile.name || user.displayName,
+            email: user.email,
+            at: nowIso,
+          },
+          clientSessionId: LOCAL_SESSION_ID,
+          updatedAt: nowIso,
+        },
+        { merge: true }
+      );
+    }
+  }
+
   const role = data.ownerUid === user.uid ? 'Owner' : 'Editor';
   await recordTripOnUserProfile(
     db,
     user,
     tripId,
-    data.tripData?.tripTitle || data.title || tripId,
+    resolvedTripData?.tripTitle || data.title || tripId,
     role
   );
 
   return {
     tripId,
-    tripData: data.tripData,
+    tripData: resolvedTripData,
+    profileConnectedMode,
     ownerUid: data.ownerUid || null,
     collaborators: alreadyMember
       ? existingCollabs
@@ -408,7 +664,7 @@ export const joinSharedCloudTrip = async (user, rawCode) => {
           ...existingCollabs,
           {
             uid: user.uid,
-            displayName: user.displayName,
+            displayName: userProfile?.name || user.displayName,
             email: user.email,
             photoURL: user.photoURL || '',
             role: 'Editor',

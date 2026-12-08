@@ -1,8 +1,9 @@
 // ============================================================================
-// Roamly v35.6 — Main Application Shell ("Bridge to v36" Edition)
-// Top-Bar Trip Switcher, 8 Global Currencies, Custom Airbnb/B&B Stays,
-// Inline Receipt Editing, Packing Reset, Account "Sync Now" + Relative Sync,
-// Partial Live-Sync Feedback, Destination Pack State & Vercel Analytics Events
+// Roamly v35.7 — Main Application Shell
+// Automatic First-Sign-In Onboarding Quiz, Portable & Transferable Cloud
+// Traveler Profiles (Auto-Connects to Invited Itineraries), Guest AI
+// Optimization Sign-In Prompt, Top-Bar Trip Switcher, 8 Global Currencies,
+// Custom Stays, Inline Receipt Editing & Custom Vercel Analytics Events
 // File: src/App.tsx (or src/App.jsx)
 // ============================================================================
 
@@ -87,7 +88,9 @@ import {
   signUpWithEmailAccount,
   sendEmailPasswordReset,
   signOutAccount,
-  fetchUserTripsOnce,
+  fetchUserProfileOnce,
+  saveUserTravelerProfile,
+  connectProfileToTripTravelers,
   subscribeToUserTrips,
   createSharedCloudTrip,
   joinSharedCloudTrip,
@@ -138,6 +141,7 @@ import AccountAndSyncModal from './modals/AccountAndSyncModal';
 
 const DARK_MODE_KEY = 'roamly_dark_mode';
 const CLOUD_TRIP_KEY = 'roamly_active_cloud_trip';
+const GUEST_PROMPT_SESSION_KEY = 'roamly_guest_prompt_dismissed';
 
 const MAIN_TABS = [
   { id: 'trip', label: 'Trip', icon: MapPin },
@@ -158,10 +162,6 @@ const ADDON_LABELS = {
   photo: 'Photography & Drone Rules',
 };
 
-/**
- * Safe wrapper around Vercel Analytics custom `track()` events so ad-blockers
- * or local previews can never cause an unhandled error.
- */
 const safeTrack = (eventName, props = {}) => {
   try {
     if (typeof track === 'function') {
@@ -173,7 +173,7 @@ const safeTrack = (eventName, props = {}) => {
 };
 
 const hydrateSavedState = (parsed) => {
-  const base = createBlankScotlandState(null);
+  const base = createBlankScotlandState(null, null);
   if (!parsed || !Array.isArray(parsed.days) || !Array.isArray(parsed.cities)) {
     return base;
   }
@@ -199,7 +199,6 @@ const hydrateSavedState = (parsed) => {
     ...t,
   }));
 
-  // Ensure every city carries self-contained coords for v36 geo readiness
   const mergedCities = (parsed.cities || base.cities).map((c) => {
     if (c.coords && typeof c.coords.lat === 'number') return c;
     const key = c.city || c.name;
@@ -248,11 +247,14 @@ function RoamlyMain() {
     } catch (_err) {
       // ignore corrupted storage
     }
-    return createInitialState(null);
+    return createInitialState(null, null);
   });
 
-  // Auth & Real-Time Cloud Sync State
+  // Auth, Portable Profile & Real-Time Cloud Sync State (v35.7)
+  const [authResolved, setAuthResolved] = useState(false);
   const [cloudUser, setCloudUser] = useState(null);
+  const [userProfile, setUserProfile] = useState(null);
+  const [guestPromptOpen, setGuestPromptOpen] = useState(false);
   const [authBusy, setAuthBusy] = useState(false);
   const [activeCloudTripId, setActiveCloudTripId] = useState(() => {
     try {
@@ -276,7 +278,6 @@ function RoamlyMain() {
   const toastTimerRef = useRef(null);
   const switcherRef = useRef(null);
 
-  // Close Top-Bar Trip Switcher on outside click
   useEffect(() => {
     if (!tripSwitcherOpen) return undefined;
     const onDocClick = (e) => {
@@ -389,7 +390,8 @@ function RoamlyMain() {
   const [tripWrappedOpen, setTripWrappedOpen] = useState(false);
   const [healthModalOpen, setHealthModalOpen] = useState(false);
 
-  const actorName = cloudUser?.displayName || state.travelers?.[0]?.name || 'Traveler';
+  const actorName =
+    userProfile?.name || cloudUser?.displayName || state.travelers?.[0]?.name || 'Traveler';
 
   const appendActivity = useCallback(
     (prev, text) => {
@@ -413,18 +415,69 @@ function RoamlyMain() {
     }, undoOpts ? 5200 : 3400);
   }, []);
 
+  // Show Guest AI Optimization Prompt ONLY after auth finishes checking and user is truly a guest!
+  useEffect(() => {
+    if (!authResolved || cloudUser || pendingInviteCode) return;
+    try {
+      const alreadyDismissed =
+        sessionStorage.getItem(GUEST_PROMPT_SESSION_KEY) === 'true';
+      if (!alreadyDismissed) {
+        const timer = setTimeout(() => setGuestPromptOpen(true), 450);
+        return () => clearTimeout(timer);
+      }
+    } catch (_err) {
+      // ignore storage errors
+    }
+    return undefined;
+  }, [authResolved, cloudUser, pendingInviteCode]);
+
+  const dismissGuestPrompt = () => {
+    setGuestPromptOpen(false);
+    try {
+      sessionStorage.setItem(GUEST_PROMPT_SESSION_KEY, 'true');
+    } catch (_err) {
+      // ignore
+    }
+  };
+
+  /**
+   * Initializes a signed-in user's Portable Traveler Profile & Cloud Workspace:
+   * - Fetches users/{uid} (portable profile + saved trips).
+   * - If the profile hasn't taken the quiz yet (new OR existing account without a profile),
+   *   automatically launches the Welcome Onboarding Quiz!
+   * - Otherwise loads their latest cloud trip (or clean slate inheriting their portable profile).
+   */
   const initializeWorkspaceForSignedInUser = useCallback(
     async (user) => {
-      if (!user || pendingInviteCode) return;
+      if (!user) return;
       try {
-        const trips = await fetchUserTripsOnce(user.uid);
+        const profileInfo = await fetchUserProfileOnce(user.uid);
+        const existingProfile = profileInfo.travelerProfile || null;
+        setUserProfile(existingProfile);
+
+        // If joining via an invite link, let the invite effect load the invited trip first,
+        // while still launching the onboarding quiz if they don't have a profile yet!
+        if (pendingInviteCode) {
+          if (!profileInfo.onboardingCompleted) {
+            setAccountModalOpen(false);
+            setQuizModal({
+              traveler: null,
+              user,
+              isOnboarding: true,
+              isAccountProfile: true,
+            });
+          }
+          return;
+        }
+
+        const trips = profileInfo.trips || [];
         const preferredTripId =
           activeCloudTripId && trips.some((t) => t.tripId === activeCloudTripId)
             ? activeCloudTripId
             : trips[0]?.tripId || null;
 
         if (preferredTripId) {
-          const res = await joinSharedCloudTrip(user, preferredTripId);
+          const res = await joinSharedCloudTrip(user, preferredTripId, existingProfile);
           suppressNextCloudPushRef.current = true;
           if (res.tripData) setState(hydrateSavedState(res.tripData));
           setActiveCloudTripId(res.tripId);
@@ -434,18 +487,44 @@ function RoamlyMain() {
           });
           setSyncStatus('Synced');
           setLastSyncedAt(new Date().toISOString());
-          showToast(`Welcome back, ${user.displayName.split(' ')[0]}! Loaded your cloud trip.`);
+
+          if (!profileInfo.onboardingCompleted) {
+            setAccountModalOpen(false);
+            setQuizModal({
+              traveler: null,
+              user,
+              isOnboarding: true,
+              isAccountProfile: true,
+            });
+            showToast(
+              `Welcome back, ${user.displayName.split(' ')[0]}! Let's build your Portable Traveler Profile.`
+            );
+          } else {
+            showToast(`Welcome back, ${(existingProfile?.name || user.displayName).split(' ')[0]}!`);
+          }
         } else {
+          // Fresh workspace inheriting their portable profile (if any)
           suppressNextCloudPushRef.current = true;
-          const clean = createBlankScotlandState(user);
+          const clean = createBlankScotlandState(user, existingProfile);
           setState(clean);
           setActiveCloudTripId(null);
           setCloudMeta({ collaborators: [], lastEditedBy: null });
           setSelectedDayId(clean.days[0]?.id || 'd1');
           setSyncStatus('Local');
-          showToast(
-            `Welcome, ${user.displayName.split(' ')[0]}! Fresh Scotland canvas ready — click "Save to Cloud" anytime.`
-          );
+
+          if (!profileInfo.onboardingCompleted) {
+            setAccountModalOpen(false);
+            setQuizModal({
+              traveler: null,
+              user,
+              isOnboarding: true,
+              isAccountProfile: true,
+            });
+          } else {
+            showToast(
+              `Welcome, ${(existingProfile?.name || user.displayName).split(' ')[0]}! Fresh Scotland trip ready with your Traveler Profile.`
+            );
+          }
         }
       } catch (_err) {
         // fallback gracefully if offline
@@ -458,12 +537,15 @@ function RoamlyMain() {
   useEffect(() => {
     return subscribeToAuth((user) => {
       setCloudUser(user);
+      setAuthResolved(true);
       if (!user) {
         lastAuthedUidRef.current = null;
+        setUserProfile(null);
         setMyCloudTrips([]);
         setSyncStatus('Local');
         return;
       }
+      setGuestPromptOpen(false);
       if (lastAuthedUidRef.current !== user.uid) {
         lastAuthedUidRef.current = user.uid;
         initializeWorkspaceForSignedInUser(user);
@@ -479,18 +561,27 @@ function RoamlyMain() {
     });
   }, [cloudUser?.uid]);
 
-  // 3. Auto-handle `?trip=ROAM-XXXX-XXXX` invite links
+  // 3. Auto-handle `?trip=ROAM-XXXX-XXXX` invite links (auto-connects Portable Profile!)
   useEffect(() => {
     if (!pendingInviteCode) return;
     if (!cloudUser) {
+      setGuestPromptOpen(false);
       setAccountModalOpen(true);
       showToast(`Sign in to join shared trip ${pendingInviteCode}!`);
       return;
     }
     let cancelled = false;
     setAuthBusy(true);
-    joinSharedCloudTrip(cloudUser, pendingInviteCode)
-      .then((res) => {
+    fetchUserProfileOnce(cloudUser.uid)
+      .then((info) => {
+        const prof = info.travelerProfile || userProfile || null;
+        if (prof && !userProfile) setUserProfile(prof);
+        return joinSharedCloudTrip(cloudUser, pendingInviteCode, prof).then((res) => ({
+          res,
+          onboardingCompleted: info.onboardingCompleted,
+        }));
+      })
+      .then(({ res, onboardingCompleted }) => {
         if (cancelled) return;
         suppressNextCloudPushRef.current = true;
         if (res.tripData) setState(hydrateSavedState(res.tripData));
@@ -508,7 +599,25 @@ function RoamlyMain() {
         } catch (_err) {
           // ignore sandboxed history
         }
-        showToast(`Joined shared cloud trip ${res.tripId}!`);
+
+        if (!onboardingCompleted) {
+          setAccountModalOpen(false);
+          setQuizModal({
+            traveler: null,
+            user: cloudUser,
+            isOnboarding: true,
+            isAccountProfile: true,
+          });
+          showToast(
+            `Joined ${res.tripId}! Complete your Traveler Profile quiz to connect it to this group.`
+          );
+        } else {
+          showToast(
+            res.profileConnectedMode === 'added'
+              ? `Joined ${res.tripId} & connected your Traveler Profile to the group!`
+              : `Joined shared cloud trip ${res.tripId}!`
+          );
+        }
       })
       .catch((err) => {
         if (!cancelled) {
@@ -522,7 +631,7 @@ function RoamlyMain() {
     return () => {
       cancelled = true;
     };
-  }, [pendingInviteCode, cloudUser, showToast]);
+  }, [pendingInviteCode, cloudUser, userProfile, showToast]);
 
   // 4. Subscribe to live real-time changes on the active shared cloud trip
   useEffect(() => {
@@ -570,11 +679,12 @@ function RoamlyMain() {
     return () => clearTimeout(timer);
   }, [state, cloudUser, activeCloudTripId]);
 
-  // Auth & Cloud Trip Management Handlers
+  // Auth & Portable Profile Handlers
   const handleSignInGoogle = async () => {
     setAuthBusy(true);
     try {
       await signInWithGoogleAccount();
+      setAccountModalOpen(false);
       safeTrack('sign_in', { method: 'google' });
     } finally {
       setAuthBusy(false);
@@ -585,6 +695,7 @@ function RoamlyMain() {
     setAuthBusy(true);
     try {
       await signInWithEmailAccount(email, password);
+      setAccountModalOpen(false);
       safeTrack('sign_in', { method: 'email' });
     } finally {
       setAuthBusy(false);
@@ -595,6 +706,7 @@ function RoamlyMain() {
     setAuthBusy(true);
     try {
       await signUpWithEmailAccount(name, email, password);
+      setAccountModalOpen(false);
       safeTrack('sign_in', { method: 'signup' });
     } finally {
       setAuthBusy(false);
@@ -613,14 +725,63 @@ function RoamlyMain() {
   const handleSignOut = async () => {
     await signOutAccount();
     lastAuthedUidRef.current = null;
+    setUserProfile(null);
     setActiveCloudTripId(null);
     setCloudMeta({ collaborators: [], lastEditedBy: null });
-    const clean = createBlankScotlandState(null);
+    const clean = createBlankScotlandState(null, null);
     setState(clean);
     setSelectedDayId(clean.days[0]?.id || 'd1');
     setSyncStatus('Local');
     setLastSyncedAt(null);
     showToast('Signed out & refreshed to a clean local Scotland slate');
+  };
+
+  // Connect Portable Profile directly into the currently open itinerary
+  const handleConnectProfileToCurrentTrip = useCallback(
+    (profileOverride = null) => {
+      const prof = profileOverride || userProfile;
+      if (!prof || !cloudUser) return;
+      setState((prev) => {
+        const merged = connectProfileToTripTravelers(
+          prev.travelers,
+          cloudUser,
+          prof,
+          prev.isCleanSlate ? 'Lead Planner' : 'Co-Traveler'
+        );
+        if (!merged.changed) return prev;
+        const firstName = (prof.name || cloudUser.displayName || 'My').split(' ')[0];
+        const nextTitle =
+          prev.isCleanSlate && prev.tripTitle === 'My Scotland Trip'
+            ? `${firstName}'s Scotland Trip`
+            : prev.tripTitle;
+        return {
+          ...prev,
+          tripTitle: nextTitle,
+          travelers: merged.travelers,
+          activityLog: appendActivity(
+            prev,
+            merged.mode === 'added'
+              ? 'connected their portable Traveler Profile to this itinerary'
+              : 'synced their portable Traveler Profile'
+          ),
+        };
+      });
+      showToast('Connected your portable Traveler Profile to this itinerary!');
+    },
+    [userProfile, cloudUser, appendActivity, showToast]
+  );
+
+  const handleImportPortableProfile = async (decodedProfile) => {
+    if (!cloudUser) return;
+    setAuthBusy(true);
+    try {
+      const saved = await saveUserTravelerProfile(cloudUser, decodedProfile);
+      setUserProfile(saved);
+      handleConnectProfileToCurrentTrip(saved);
+      safeTrack('portable_profile_imported');
+    } finally {
+      setAuthBusy(false);
+    }
   };
 
   const handleCreateCloudTrip = async () => {
@@ -642,7 +803,7 @@ function RoamlyMain() {
     if (!cloudUser) return;
     setAuthBusy(true);
     try {
-      const res = await joinSharedCloudTrip(cloudUser, code);
+      const res = await joinSharedCloudTrip(cloudUser, code, userProfile);
       suppressNextCloudPushRef.current = true;
       if (res.tripData) setState(hydrateSavedState(res.tripData));
       setActiveCloudTripId(res.tripId);
@@ -653,7 +814,11 @@ function RoamlyMain() {
       setSyncStatus('Synced');
       setLastSyncedAt(new Date().toISOString());
       safeTrack('cloud_trip_joined', { via: 'code_or_switch' });
-      showToast(`Opened shared trip ${res.tripId}!`);
+      showToast(
+        res.profileConnectedMode === 'added'
+          ? `Joined ${res.tripId} & connected your Traveler Profile!`
+          : `Opened shared trip ${res.tripId}!`
+      );
     } finally {
       setAuthBusy(false);
     }
@@ -693,7 +858,6 @@ function RoamlyMain() {
 
   const handleDuplicateCloudTrip = async (sourceTripId) => {
     if (!cloudUser) {
-      // Local Plan B duplicate when signed out!
       setState((prev) => ({
         ...prev,
         tripTitle: `${prev.tripTitle} (Plan B)`,
@@ -727,7 +891,7 @@ function RoamlyMain() {
       if (tripId === activeCloudTripId) {
         setActiveCloudTripId(null);
         setCloudMeta({ collaborators: [], lastEditedBy: null });
-        const clean = createBlankScotlandState(cloudUser);
+        const clean = createBlankScotlandState(cloudUser, userProfile);
         setState(clean);
         setSelectedDayId(clean.days[0]?.id || 'd1');
         setSyncStatus('Local');
@@ -742,14 +906,18 @@ function RoamlyMain() {
     setActiveCloudTripId(null);
     setCloudMeta({ collaborators: [], lastEditedBy: null });
     setSyncStatus('Local');
-    const clean = createBlankScotlandState(cloudUser);
+    const clean = createBlankScotlandState(cloudUser, userProfile);
     setState(clean);
     setSelectedDayId(clean.days[0]?.id || 'd1');
     setTripRouteBanner(null);
     setDayRouteBanner(null);
     setTripSwitcherOpen(false);
     safeTrack('new_clean_slate_trip');
-    showToast('Started a clean Scotland canvas! Save to Cloud whenever ready.');
+    showToast(
+      userProfile
+        ? 'Started a clean Scotland trip pre-loaded with your Traveler Profile!'
+        : 'Started a clean Scotland canvas! Save to Cloud whenever ready.'
+    );
   };
 
   const handleLoadScotlandDemo = () => {
@@ -766,7 +934,6 @@ function RoamlyMain() {
     showToast('Loaded Sample Scotland Highlands & Skye Demo!');
   };
 
-  // Custom Stay / Airbnb Handler (v35.6)
   const handleAddCustomHotel = (cityId, customHotel, confirmationCode = '') => {
     setState((prev) => {
       const nextCustomHotels = [customHotel, ...(prev.customHotels || [])];
@@ -790,7 +957,6 @@ function RoamlyMain() {
           ]
         : prev.wallet;
 
-      // Also update Check-In / Luggage anchors for any day belonging to this city
       const nextDays = prev.days.map((d) =>
         d.cityId === cityId
           ? {
@@ -840,7 +1006,6 @@ function RoamlyMain() {
 
   const healthAlerts = useMemo(() => computeTripHealthAlerts(state), [state]);
 
-  // Exact partial-sync feedback + self-contained city coords for Open-Meteo
   const syncLiveData = useCallback(
     async (silent = false) => {
       setLiveSync((prev) => ({ ...prev, syncing: true }));
@@ -960,7 +1125,6 @@ function RoamlyMain() {
     dayRouteBanner,
     trackEvent: safeTrack,
 
-    // Linked Collaborator Account Actions
     linkAccountToTraveler: (travelerId) => {
       if (!cloudUser) return;
       setState((prev) => ({
@@ -969,19 +1133,26 @@ function RoamlyMain() {
           t.id === travelerId
             ? {
                 ...t,
+                ...(userProfile || {}),
                 uid: cloudUser.uid,
                 email: cloudUser.email,
                 photoURL: cloudUser.photoURL || '',
-                name: t.name === 'Lead Traveler' ? cloudUser.displayName : t.name,
+                name:
+                  userProfile?.name ||
+                  (t.name === 'Lead Traveler' ? cloudUser.displayName : t.name),
               }
             : t
         ),
         activityLog: appendActivity(prev, 'linked their account to a traveler profile'),
       }));
-      showToast(`Linked ${cloudUser.displayName}'s account to traveler profile!`);
+      showToast(`Linked ${userProfile?.name || cloudUser.displayName}'s profile!`);
     },
     addSignedInUserAsTraveler: () => {
       if (!cloudUser) return;
+      if (userProfile) {
+        handleConnectProfileToCurrentTrip(userProfile);
+        return;
+      }
       setState((prev) => {
         if (prev.travelers.some((t) => t.uid === cloudUser.uid)) return prev;
         const newTraveler = {
@@ -1012,7 +1183,6 @@ function RoamlyMain() {
       showToast(`Added ${cloudUser.displayName} to your traveler roster!`);
     },
 
-    // AI Optimize Multi-City Trip Loop
     optimizeTripRoute: () => {
       const res = optimizeTripRouteOrder(state);
       safeTrack('ai_optimize_route', { savedMiles: res.savedMiles, changed: res.changed });
@@ -1065,7 +1235,6 @@ function RoamlyMain() {
     },
     clearTripRouteBanner: () => setTripRouteBanner(null),
 
-    // AI Optimize Daily Itinerary Stop Order & Timing
     optimizeDayRoute: (dayId) => {
       const day = state.days.find((d) => d.id === dayId);
       if (!day) return;
@@ -1138,7 +1307,12 @@ function RoamlyMain() {
     openCheckoutModal: () => setCheckoutOpen(true),
     openAddStopModal: () => setAddStopOpen(true),
     openSplitModal: (dayId, stop) => setSplitModal({ dayId, stop }),
-    openQuizModal: (traveler) => setQuizModal({ traveler }),
+    openQuizModal: (traveler) =>
+      setQuizModal({
+        traveler,
+        user: cloudUser,
+        isAccountProfile: Boolean(cloudUser && traveler?.uid === cloudUser.uid),
+      }),
     openTravelerEditModal: (traveler) => setTravelerEditModal({ traveler }),
     openQuickExpense: () => setQuickExpenseOpen(true),
     openEmergencyVault: () => setEmergencyVaultOpen(true),
@@ -1836,7 +2010,6 @@ function RoamlyMain() {
       }));
     },
 
-    // Expenses & Inline Receipt Editing (v35.6)
     addExpense: (expense) => {
       setState((prev) => ({
         ...prev,
@@ -1976,7 +2149,34 @@ function RoamlyMain() {
     showToast(`Updated ${kind} hub & synced itinerary timeline`);
   };
 
-  const handleSaveTraveler = (travelerObj, isEdit) => {
+  // Saves either an account-level Portable Profile (auto-connecting to the active trip!)
+  // or a regular trip-level Co-Traveler profile.
+  const handleSaveTraveler = async (travelerObj, isEdit, meta = {}) => {
+    const isAccountProfile = Boolean(
+      meta?.isAccountProfile ||
+        meta?.isOnboarding ||
+        (cloudUser && travelerObj.uid === cloudUser.uid)
+    );
+
+    if (isAccountProfile && cloudUser) {
+      try {
+        const saved = await saveUserTravelerProfile(cloudUser, travelerObj);
+        setUserProfile(saved);
+        handleConnectProfileToCurrentTrip(saved);
+        safeTrack(
+          meta?.isOnboarding ? 'onboarding_quiz_completed' : 'portable_profile_updated'
+        );
+        showToast(
+          meta?.isOnboarding
+            ? `Welcome, ${saved.name.split(' ')[0]}! Portable Traveler Profile saved & connected!`
+            : 'Updated your Portable Traveler Profile & synced to this trip!'
+        );
+        return;
+      } catch (_err) {
+        // fallback to local update if Firestore write fails offline
+      }
+    }
+
     const withDocDefaults = {
       uid: null,
       email: '',
@@ -2121,7 +2321,7 @@ function RoamlyMain() {
       <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-[#E7E1D6] shadow-xs">
         <div className="max-w-6xl mx-auto px-3 sm:px-6 py-3 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            {/* Brand + NEW v35.6 Top-Bar Trip Switcher */}
+            {/* Brand + Top-Bar Trip Switcher */}
             <div className="flex items-center gap-2.5 relative" ref={switcherRef}>
               <div className="h-9 w-9 rounded-xl bg-[#16322B] text-white flex items-center justify-center shadow-sm shrink-0">
                 <Compass className="h-5 w-5 text-amber-300" />
@@ -2132,7 +2332,7 @@ function RoamlyMain() {
                     Roamly
                   </span>
                   <span className="px-2 py-0.5 rounded-full bg-gradient-to-r from-[#16322B] to-[#C85A32] text-white text-[10px] font-extrabold">
-                    v35.6
+                    v35.7
                   </span>
                 </div>
                 <button
@@ -2154,7 +2354,6 @@ function RoamlyMain() {
                 </button>
               </div>
 
-              {/* TOP-BAR TRIP SWITCHER POPOVER */}
               {tripSwitcherOpen && (
                 <div className="absolute left-0 top-12 z-50 w-72 sm:w-80 rounded-2xl bg-white border border-[#E7E1D6] shadow-2xl p-3 space-y-2.5">
                   <div className="px-1.5 flex items-center justify-between text-[10px] font-extrabold uppercase tracking-wider text-[#6B726E]">
@@ -2162,7 +2361,6 @@ function RoamlyMain() {
                     <span>Scotland Workspace</span>
                   </div>
 
-                  {/* Quick Actions */}
                   <div className="space-y-1">
                     <button
                       type="button"
@@ -2193,7 +2391,6 @@ function RoamlyMain() {
                     </button>
                   </div>
 
-                  {/* Saved Cloud Trips List */}
                   {cloudUser && myCloudTrips.length > 0 && (
                     <div className="pt-2 border-t border-[#E7E1D6] space-y-1">
                       <div className="px-1.5 text-[10px] font-extrabold uppercase tracking-wider text-[#6B726E]">
@@ -2238,7 +2435,7 @@ function RoamlyMain() {
                       className="w-full text-center text-[11px] font-extrabold text-[#C85A32] hover:underline py-1"
                     >
                       {cloudUser
-                        ? 'Manage Cloud Trips, Rename & Sync →'
+                        ? 'Manage Portable Profile & Cloud Trips →'
                         : 'Sign In to Save & Switch Cloud Trips →'}
                     </button>
                   </div>
@@ -2345,7 +2542,6 @@ function RoamlyMain() {
                 <span>{liveMode ? 'Live ON' : 'Live'}</span>
               </button>
 
-              {/* 8 Global Currencies Selector */}
               <select
                 value={state.currency}
                 onChange={(e) => setState((prev) => ({ ...prev, currency: e.target.value }))}
@@ -2381,7 +2577,6 @@ function RoamlyMain() {
                 <Save className="h-3.5 w-3.5" />
               </button>
 
-              {/* Profile & Cloud Sync Trigger */}
               <button
                 type="button"
                 onClick={() => setAccountModalOpen(true)}
@@ -2392,8 +2587,8 @@ function RoamlyMain() {
                 }`}
                 title={
                   cloudUser
-                    ? `Signed in as ${cloudUser.displayName} (${syncStatus})`
-                    : 'Sign in with Google or Email/Password for live shared cloud trips'
+                    ? `Signed in as ${userProfile?.name || cloudUser.displayName} (${syncStatus})`
+                    : 'Sign in with Google or Email/Password for your portable profile & cloud trips'
                 }
               >
                 {cloudUser ? (
@@ -2406,11 +2601,13 @@ function RoamlyMain() {
                       />
                     ) : (
                       <span className="h-4 w-4 rounded-full bg-[#16322B] text-white text-[9px] flex items-center justify-center">
-                        {(cloudUser.displayName || 'R').slice(0, 1).toUpperCase()}
+                        {(userProfile?.name || cloudUser.displayName || 'R')
+                          .slice(0, 1)
+                          .toUpperCase()}
                       </span>
                     )}
                     <span className="hidden sm:inline max-w-[90px] truncate">
-                      {cloudUser.displayName.split(' ')[0]}
+                      {(userProfile?.name || cloudUser.displayName).split(' ')[0]}
                     </span>
                     <span
                       className={`h-2 w-2 rounded-full ${
@@ -2428,7 +2625,6 @@ function RoamlyMain() {
             </div>
           </div>
 
-          {/* Main 7-Tab Navigation */}
           <nav className="flex items-center gap-1 overflow-x-auto pb-0.5">
             {MAIN_TABS.map((tab) => {
               const Icon = tab.icon;
@@ -2549,11 +2745,60 @@ function RoamlyMain() {
         onSyncLive={() => syncLiveData(false)}
       />
 
-      {/* COMPLETE AUTH & CLOUD TRIP MANAGER MODAL (+ SYNC NOW & RELATIVE TIME) */}
+      {/* NEW v35.7: GUEST AI OPTIMIZATION & TRAVELER PROFILE PROMPT */}
+      <ModalShell
+        open={guestPromptOpen && !cloudUser}
+        onClose={dismissGuestPrompt}
+        title="Personalize Your AI Travel Co-Pilot"
+        subtitle="Unlock tailored routes, smart stop picks & portable group sync"
+        maxWidth="max-w-md"
+      >
+        <div className="space-y-4">
+          <div className="rounded-2xl bg-gradient-to-br from-[#16322B] to-[#234A40] text-white p-4 flex items-start gap-3">
+            <Sparkles className="h-5 w-5 text-amber-300 shrink-0 mt-0.5" />
+            <div className="space-y-1 text-xs">
+              <div className="font-extrabold text-sm">
+                To better assist the AI optimization, create an account or sign in to build your
+                Traveler Profile.
+              </div>
+              <p className="text-emerald-100/90 leading-relaxed">
+                Take a quick 30-second quiz once—your pace, interests, dining & dietary needs
+                will stay portable across every trip you plan and every shared itinerary you're
+                invited to!
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-col sm:flex-row items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={dismissGuestPrompt}
+              className="w-full sm:w-auto px-3.5 py-2 rounded-xl border border-[#E7E1D6] bg-white hover:bg-[#FAF8F4] text-xs font-bold text-[#6B726E]"
+            >
+              Continue as Guest
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                dismissGuestPrompt();
+                setAccountModalOpen(true);
+                safeTrack('guest_prompt_signin_clicked');
+              }}
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-[#C85A32] hover:bg-[#B24D29] text-white text-xs font-extrabold shadow-sm"
+            >
+              <LogIn className="h-3.5 w-3.5" />
+              Create Account / Sign In
+            </button>
+          </div>
+        </div>
+      </ModalShell>
+
+      {/* COMPLETE AUTH, PORTABLE PROFILE & CLOUD TRIP MANAGER MODAL */}
       <AccountAndSyncModal
         open={accountModalOpen}
         onClose={() => setAccountModalOpen(false)}
         user={cloudUser}
+        userProfile={userProfile}
         activeCloudTripId={activeCloudTripId}
         cloudMeta={cloudMeta}
         myCloudTrips={myCloudTrips}
@@ -2565,6 +2810,16 @@ function RoamlyMain() {
         onSignUpEmail={handleSignUpEmail}
         onResetPassword={handleResetPassword}
         onSignOut={handleSignOut}
+        onOpenProfileQuiz={() =>
+          setQuizModal({
+            traveler: userProfile,
+            user: cloudUser,
+            isOnboarding: !userProfile,
+            isAccountProfile: true,
+          })
+        }
+        onImportPortableProfile={handleImportPortableProfile}
+        onConnectProfileToTrip={() => handleConnectProfileToCurrentTrip()}
         onCreateCloudTrip={handleCreateCloudTrip}
         onJoinCloudTrip={handleJoinCloudTrip}
         onSwitchCloudTrip={handleJoinCloudTrip}

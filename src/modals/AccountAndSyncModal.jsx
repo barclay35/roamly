@@ -1,7 +1,7 @@
 // ============================================================================
-// Roamly v35.6 — Complete Auth (Google + Email/Password + Forgot Password),
-// Cloud Trip Manager (Create, Join, Rename, Duplicate, Delete) + 1-Click
-// "Sync Now" & Relative Last-Synced Timestamp
+// Roamly v35.7 — Complete Auth (Google + Email/Password + Forgot Password),
+// Portable Traveler Profile Card (Quiz, Transfer Code Export/Import & Connect
+// to Current Itinerary) + Cloud Trip Manager & 1-Click "Sync Now"
 // File: src/modals/AccountAndSyncModal.jsx
 // ============================================================================
 
@@ -28,10 +28,14 @@ import {
   FilePlus2,
   KeyRound,
   X,
+  Upload,
+  UserCheck,
 } from 'lucide-react';
 import {
   isCloudConfigured,
   buildCloudInviteUrl,
+  encodePortableProfile,
+  decodePortableProfile,
 } from '../utils/cloudSync';
 import { formatRelativeTime } from '../utils/formatters';
 import { ModalShell } from '../components/UiPrimitives';
@@ -40,6 +44,7 @@ export default function AccountAndSyncModal({
   open,
   onClose,
   user,
+  userProfile,
   activeCloudTripId,
   cloudMeta,
   myCloudTrips = [],
@@ -51,6 +56,9 @@ export default function AccountAndSyncModal({
   onSignUpEmail,
   onResetPassword,
   onSignOut,
+  onOpenProfileQuiz,
+  onImportPortableProfile,
+  onConnectProfileToTrip,
   onCreateCloudTrip,
   onJoinCloudTrip,
   onSwitchCloudTrip,
@@ -70,6 +78,10 @@ export default function AccountAndSyncModal({
   const [joinCode, setJoinCode] = useState('');
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [copiedProfileCode, setCopiedProfileCode] = useState(false);
+  const [showProfileImport, setShowProfileImport] = useState(false);
+  const [profileImportText, setProfileImportText] = useState('');
+
   const [renamingId, setRenamingId] = useState(null);
   const [renameDraft, setRenameDraft] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
@@ -128,6 +140,30 @@ export default function AccountAndSyncModal({
       setInfoMsg(`Password reset link sent to ${email.trim()} — check your inbox (and spam).`);
     } catch (err) {
       setErrorMsg(err?.message || 'Could not send password reset email.');
+    }
+  };
+
+  const handleCopyTransferCode = () => {
+    if (!userProfile) return;
+    const token = encodePortableProfile(userProfile);
+    copyText(token, setCopiedProfileCode);
+    setInfoMsg('Copied Portable Profile Transfer Code — paste into any Roamly account!');
+  };
+
+  const handleImportProfileSubmit = async () => {
+    clearFeedback();
+    const decoded = decodePortableProfile(profileImportText);
+    if (!decoded) {
+      setErrorMsg('Invalid Transfer Code — paste a code starting with ROAMLY-PROFILE:...');
+      return;
+    }
+    try {
+      await onImportPortableProfile?.(decoded);
+      setProfileImportText('');
+      setShowProfileImport(false);
+      setInfoMsg('Transferred Traveler Profile saved to your account & connected to this trip!');
+    } catch (err) {
+      setErrorMsg(err?.message || 'Could not import transferred profile.');
     }
   };
 
@@ -213,8 +249,8 @@ export default function AccountAndSyncModal({
     <ModalShell
       open={open}
       onClose={onClose}
-      title="Roamly Account & Live Shared Trips"
-      subtitle="Sign in with Google or Email/Password so each traveler has their own profile & cloud saves"
+      title="Roamly Account, Portable Profile & Cloud Trips"
+      subtitle="Build your transferable Travel DNA once — automatically connects to every trip & invite"
       maxWidth="max-w-xl"
     >
       <div className="space-y-4">
@@ -253,11 +289,11 @@ export default function AccountAndSyncModal({
                   <Cloud className="h-5 w-5 text-amber-300" />
                 </div>
                 <h4 className="text-base font-extrabold text-[#16322B]">
-                  Sign In to Save & Share Your Trip
+                  Sign In to Build Your Portable Traveler Profile
                 </h4>
                 <p className="text-xs text-[#6B726E] max-w-sm mx-auto">
-                  New accounts start with a clean Scotland canvas — or automatically open your
-                  saved cloud trips when you return.
+                  New accounts start with a 30-second Traveler Profile Quiz so AI recommendations,
+                  pacing, dining & invited trips automatically fit you.
                 </p>
               </div>
 
@@ -371,7 +407,7 @@ export default function AccountAndSyncModal({
                   ) : (
                     <span className="text-[11px] text-[#6B726E] inline-flex items-center gap-1">
                       <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
-                      Unique traveler profile
+                      Portable profile included
                     </span>
                   )}
 
@@ -434,7 +470,7 @@ export default function AccountAndSyncModal({
                 )}
                 <div className="min-w-0">
                   <div className="text-sm font-extrabold text-[#16322B] truncate">
-                    {user.displayName}
+                    {userProfile?.name || user.displayName}
                   </div>
                   <div className="text-[11px] font-semibold text-[#6B726E] truncate">
                     {user.email} ·{' '}
@@ -451,6 +487,125 @@ export default function AccountAndSyncModal({
                 <LogOut className="h-3.5 w-3.5" />
                 Sign Out
               </button>
+            </div>
+
+            {/* NEW v35.7: PORTABLE TRAVELER PROFILE CARD (QUIZ, TRANSFER & CONNECT) */}
+            <div className="rounded-2xl bg-amber-50/60 border border-amber-300 p-4 space-y-3">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <div className="text-xs font-extrabold text-[#16322B] flex items-center gap-1.5">
+                    <Sparkles className="h-3.5 w-3.5 text-[#C85A32]" />
+                    <span>My Portable Traveler Profile (Travel DNA)</span>
+                  </div>
+                  <p className="text-[11px] text-[#6B726E] mt-0.5">
+                    {userProfile
+                      ? `${userProfile.pace} Pace · ${userProfile.rhythm} · ${userProfile.budgetTier} · Seat: ${userProfile.seatPref || 'Window'}`
+                      : 'Take the 30-second quiz so AI optimization & invited itineraries automatically match you!'}
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenProfileQuiz?.();
+                  }}
+                  className="shrink-0 inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#16322B] hover:bg-[#1E443B] text-white text-[11px] font-extrabold shadow-xs"
+                >
+                  <Sparkles className="h-3 w-3 text-amber-300" />
+                  {userProfile ? 'Retake Quiz' : 'Start Profile Quiz'}
+                </button>
+              </div>
+
+              {userProfile && (
+                <div className="flex flex-wrap gap-1">
+                  {(userProfile.interests || []).slice(0, 5).map((tag) => (
+                    <span
+                      key={tag}
+                      className="px-2 py-0.5 rounded-full bg-white border border-amber-200 text-[10px] font-bold text-[#16322B]"
+                    >
+                      {tag}
+                    </span>
+                  ))}
+                  {(userProfile.foodGenres || []).slice(0, 3).map((food) => (
+                    <span
+                      key={food}
+                      className="px-2 py-0.5 rounded-full bg-white border border-amber-200 text-[10px] font-bold text-[#C85A32]"
+                    >
+                      🍽 {food}
+                    </span>
+                  ))}
+                  {(userProfile.dietary || [])
+                    .filter((d) => d !== 'No Restrictions')
+                    .map((diet) => (
+                      <span
+                        key={diet}
+                        className="px-2 py-0.5 rounded-full bg-rose-50 border border-rose-200 text-[10px] font-bold text-rose-900"
+                      >
+                        {diet}
+                      </span>
+                    ))}
+                </div>
+              )}
+
+              {/* Transfer & Connect Action Strip */}
+              <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                {userProfile && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={handleCopyTransferCode}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white border border-amber-300 hover:border-[#16322B] text-[11px] font-extrabold text-[#16322B]"
+                    >
+                      {copiedProfileCode ? (
+                        <>
+                          <Check className="h-3 w-3 text-emerald-600" /> Code Copied!
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3 w-3 text-[#C85A32]" /> Copy Transfer Code
+                        </>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onConnectProfileToTrip?.()}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-emerald-50 border border-emerald-300 hover:bg-emerald-100 text-[11px] font-extrabold text-emerald-950"
+                    >
+                      <UserCheck className="h-3 w-3 text-emerald-700" />
+                      Connect Profile to This Trip
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShowProfileImport((v) => !v)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white border border-[#E7E1D6] hover:border-[#16322B] text-[11px] font-bold text-[#6B726E] hover:text-[#16322B]"
+                >
+                  <Upload className="h-3 w-3" />
+                  {showProfileImport ? 'Cancel Import' : 'Import Transfer Code'}
+                </button>
+              </div>
+
+              {showProfileImport && (
+                <div className="pt-2 border-t border-amber-200 space-y-2">
+                  <textarea
+                    rows={2}
+                    value={profileImportText}
+                    onChange={(e) => setProfileImportText(e.target.value)}
+                    placeholder="Paste ROAMLY-PROFILE:... code to transfer a Traveler Profile into this account"
+                    className="w-full p-2 rounded-xl border border-amber-300 bg-white font-mono text-[11px] text-[#16322B]"
+                  />
+                  <button
+                    type="button"
+                    disabled={authBusy || !profileImportText.trim()}
+                    onClick={handleImportProfileSubmit}
+                    className="px-3 py-1.5 rounded-xl bg-[#16322B] disabled:opacity-40 text-white text-[11px] font-extrabold"
+                  >
+                    Import & Save Portable Profile
+                  </button>
+                </div>
+              )}
             </div>
 
             {/* Active Shared Cloud Trip Card + 1-Click Sync Now + Relative Timestamp */}
@@ -590,12 +745,19 @@ export default function AccountAndSyncModal({
               </div>
             )}
 
+            {/* Join a Friend's Shared Trip (Auto-Connects Your Portable Profile!) */}
             <form
               onSubmit={handleJoin}
-              className="rounded-2xl bg-white border border-[#E7E1D6] p-4 space-y-2.5"
+              className="rounded-2xl bg-white border border-[#E7E1D6] p-4 space-y-2"
             >
-              <div className="text-xs font-extrabold text-[#16322B]">
-                Join Another Traveler's Shared Trip
+              <div>
+                <div className="text-xs font-extrabold text-[#16322B]">
+                  Join an Invited Itinerary (Auto-Connects Your Profile)
+                </div>
+                <p className="text-[11px] text-[#6B726E]">
+                  Entering an invite code connects your portable Traveler Profile directly into
+                  that group's itinerary.
+                </p>
               </div>
               <div className="flex gap-2">
                 <input
@@ -615,6 +777,7 @@ export default function AccountAndSyncModal({
               </div>
             </form>
 
+            {/* My Cloud Trips Manager */}
             <div className="rounded-2xl bg-white border border-[#E7E1D6] p-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="text-xs font-extrabold text-[#16322B]">

@@ -1,7 +1,7 @@
 // ============================================================================
-// Roamly v35.5 — Guided Stop Discovery (with Care Add-On Filters),
-// Custom Stop Scotland Area Pin Coordinates, Divide & Conquer Split Track,
-// 6-Step Traveler Profile Quiz & Quick Traveler Editor
+// Roamly v35.7 — Guided Stop Discovery, Custom Stop Scotland Area Pins,
+// Divide & Conquer Split Track, First-Sign-In Onboarding & Portable Traveler
+// Profile Quiz (with Transfer Code Import!) & Quick Traveler Editor
 // File: src/modals/ItineraryAndGroupModals.jsx
 // ============================================================================
 
@@ -15,6 +15,8 @@ import {
   ChevronRight,
   Accessibility,
   MapPin,
+  Upload,
+  Cloud,
 } from 'lucide-react';
 import { formatMoney, formatTime12 } from '../utils/formatters';
 import {
@@ -26,9 +28,9 @@ import {
 } from '../data/catalog';
 import { VENUE_EXTRA_META } from '../data/ultimateData';
 import { buildDaySuggestions } from '../engines/scheduleEngine';
+import { decodePortableProfile } from '../utils/cloudSync';
 import { ModalShell } from '../components/UiPrimitives';
 
-// Curated Scotland neighborhood & landmark pins so Custom Stops plot accurately on the Map
 const SCOTLAND_CUSTOM_AREAS = {
   Edinburgh: [
     { label: 'Old Town / Royal Mile', lat: 55.9498, lng: -3.1905 },
@@ -122,8 +124,14 @@ export function DiscoverStopModal({
   }, [day.city]);
 
   const discovery = useMemo(
-    () => buildDaySuggestions(day, state.travelers, careAddOns),
-    [day, state.travelers, careAddOns]
+    () =>
+      buildDaySuggestions(
+        day,
+        state.travelers,
+        careAddOns,
+        state.destinationId || 'scotland'
+      ),
+    [day, state.travelers, careAddOns, state.destinationId]
   );
 
   const filterChips = useMemo(() => {
@@ -176,7 +184,7 @@ export function DiscoverStopModal({
       open={open}
       onClose={onClose}
       title={`Discover & Add Stops — Day ${day.dayNum} (${day.city})`}
-      subtitle="Smart Scotland matches scored from open time gaps, weather, group profiles & Care Add-Ons."
+      subtitle="Smart matches scored from open time gaps, weather, your group's Traveler Profiles & Care Add-Ons."
       maxWidth="max-w-3xl"
     >
       <div className="space-y-4">
@@ -368,7 +376,6 @@ export function DiscoverStopModal({
               />
             </label>
 
-            {/* NEW v35.5: Scotland Area Map Pin Picker */}
             <label className="block text-xs font-bold text-[#6B726E] space-y-1">
               <span className="inline-flex items-center gap-1">
                 <MapPin className="h-3.5 w-3.5 text-[#C85A32]" />
@@ -648,33 +655,47 @@ export function SplitTrackModal({ modal, state, onClose, onSave }) {
 }
 
 // ----------------------------------------------------------------------------
-// 3. 6-STEP TRAVELER PROFILE QUIZ MODAL
+// 3. 6-STEP TRAVELER PROFILE QUIZ MODAL (WITH WELCOME ONBOARDING & TRANSFER!)
 // ----------------------------------------------------------------------------
 export function TravelerQuizModal({ modal, onClose, onSaveTraveler }) {
   const [step, setStep] = useState(1);
   const [draft, setDraft] = useState(null);
+  const [showImport, setShowImport] = useState(false);
+  const [importCode, setImportCode] = useState('');
+  const [importErr, setImportErr] = useState('');
+
+  const isOnboarding = Boolean(modal?.isOnboarding);
+  const isAccountProfile = Boolean(modal?.isAccountProfile || isOnboarding);
 
   useEffect(() => {
     if (!modal) return;
     setStep(1);
+    setShowImport(false);
+    setImportCode('');
+    setImportErr('');
     const t = modal.traveler;
+    const u = modal.user;
     setDraft(
       t
-        ? { ...t }
+        ? { seatPref: 'Window', ...t }
         : {
-            id: `t_${Date.now()}`,
-            name: '',
-            role: 'Co-Traveler',
+            id: u?.uid ? `t_${u.uid.slice(0, 8)}` : `t_${Date.now()}`,
+            uid: u?.uid || null,
+            email: u?.email || '',
+            photoURL: u?.photoURL || '',
+            name: u?.displayName || '',
+            role: isOnboarding ? 'Lead Planner' : 'Co-Traveler',
             rhythm: 'Mid-Morning',
             pace: 'Balanced',
             budgetTier: 'Upscale',
+            seatPref: 'Window',
             interests: ['History', 'Views'],
             foodGenres: ['Scottish', 'Coffee'],
             dietary: ['No Restrictions'],
             styleSummary: '',
           }
     );
-  }, [modal]);
+  }, [modal, isOnboarding]);
 
   if (!modal || !draft) return null;
 
@@ -682,12 +703,47 @@ export function TravelerQuizModal({ modal, onClose, onSaveTraveler }) {
     setDraft((d) => {
       const cur = d[field] || [];
       const exists = cur.includes(value);
+      // Cleanly swap out "No Restrictions" when picking a real dietary tag
+      if (field === 'dietary') {
+        if (value === 'No Restrictions') {
+          return { ...d, dietary: ['No Restrictions'] };
+        }
+        const withoutNone = cur.filter((x) => x !== 'No Restrictions');
+        const next = exists
+          ? withoutNone.filter((x) => x !== value)
+          : [...withoutNone, value];
+        return { ...d, dietary: next.length ? next : ['No Restrictions'] };
+      }
       return { ...d, [field]: exists ? cur.filter((x) => x !== value) : [...cur, value] };
     });
   };
 
+  const handleImportTransferCode = () => {
+    setImportErr('');
+    const decoded = decodePortableProfile(importCode);
+    if (!decoded) {
+      setImportErr('Could not read that Transfer Code — paste a valid ROAMLY-PROFILE:... code.');
+      return;
+    }
+    setDraft((d) => ({
+      ...d,
+      name: decoded.name || d.name,
+      pace: decoded.pace,
+      rhythm: decoded.rhythm,
+      budgetTier: decoded.budgetTier,
+      interests: decoded.interests,
+      foodGenres: decoded.foodGenres,
+      dietary: decoded.dietary,
+      seatPref: decoded.seatPref || d.seatPref,
+      styleSummary: decoded.styleSummary,
+    }));
+    setShowImport(false);
+    setImportCode('');
+    setStep(6); // Jump straight to Review & Save!
+  };
+
   const handleFinish = () => {
-    const cleanName = draft.name.trim() || 'New Traveler';
+    const cleanName = draft.name.trim() || modal.user?.displayName || 'Roamly Traveler';
     const summary =
       draft.styleSummary.trim() ||
       `${draft.pace} ${draft.rhythm.toLowerCase()} traveler who loves ${(
@@ -695,23 +751,50 @@ export function TravelerQuizModal({ modal, onClose, onSaveTraveler }) {
       )
         .slice(0, 3)
         .join(', ')}.`;
-    onSaveTraveler({ ...draft, name: cleanName, styleSummary: summary }, Boolean(modal.traveler));
+    onSaveTraveler(
+      { ...draft, name: cleanName, styleSummary: summary },
+      Boolean(modal.traveler && !isOnboarding),
+      { isOnboarding, isAccountProfile }
+    );
     onClose();
   };
+
+  const modalTitle = isOnboarding
+    ? `Welcome to Roamly${draft.name ? `, ${draft.name.split(' ')[0]}` : ''}! Build Your Traveler Profile`
+    : isAccountProfile
+    ? 'Update Your Portable Traveler Profile'
+    : modal.traveler
+    ? `Retake Traveler Quiz — ${modal.traveler.name}`
+    : '6-Step Traveler Profile Quiz';
+
+  const modalSubtitle = isAccountProfile
+    ? `Step ${step} of 6 — Saved to your account & automatically connects to every trip or invite you join`
+    : `Step ${step} of 6 — Tailors stop recommendations, dining picks & daily energy`;
 
   return (
     <ModalShell
       open={Boolean(modal)}
       onClose={onClose}
-      title={
-        modal.traveler
-          ? `Retake Traveler Quiz — ${modal.traveler.name}`
-          : '6-Step Traveler Profile Quiz'
-      }
-      subtitle={`Step ${step} of 6 — Tailors stop recommendations, dining picks & daily energy`}
+      title={modalTitle}
+      subtitle={modalSubtitle}
       maxWidth="max-w-xl"
     >
       <div className="space-y-4">
+        {/* Portable Profile Welcome Banner for New Sign-Ins */}
+        {isOnboarding && step === 1 && (
+          <div className="rounded-xl bg-gradient-to-r from-[#16322B] to-[#234A40] text-white p-3.5 flex items-start gap-2.5 text-xs">
+            <Cloud className="h-4 w-4 text-amber-300 shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              <div className="font-extrabold">Your Profile Travels With You Everywhere</div>
+              <p className="text-[11px] text-emerald-100/90 leading-relaxed">
+                Take 30 seconds to build your Travel DNA once. Roamly will automatically bring
+                your preferences into every new trip you create—and every shared itinerary a friend
+                invites you to!
+              </p>
+            </div>
+          </div>
+        )}
+
         <div className="h-1.5 rounded-full bg-[#E7E1D6] overflow-hidden">
           <div
             className="h-full bg-[#16322B] transition-all"
@@ -721,9 +804,47 @@ export function TravelerQuizModal({ modal, onClose, onSaveTraveler }) {
 
         {step === 1 && (
           <div className="space-y-3">
-            <h4 className="text-sm font-extrabold text-[#16322B]">
-              1. Who is traveling & what's their morning rhythm?
-            </h4>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h4 className="text-sm font-extrabold text-[#16322B]">
+                1. Confirm your name & morning rhythm:
+              </h4>
+              {isAccountProfile && (
+                <button
+                  type="button"
+                  onClick={() => setShowImport((v) => !v)}
+                  className="inline-flex items-center gap-1 text-[11px] font-extrabold text-[#C85A32] hover:underline"
+                >
+                  <Upload className="h-3 w-3" />
+                  {showImport ? 'Hide Import' : 'Import Transfer Code'}
+                </button>
+              )}
+            </div>
+
+            {showImport && (
+              <div className="rounded-xl bg-amber-50 border border-amber-200 p-3 space-y-2">
+                <div className="text-[11px] font-extrabold text-amber-950">
+                  Transfer an Existing Roamly Profile:
+                </div>
+                <textarea
+                  rows={2}
+                  value={importCode}
+                  onChange={(e) => setImportCode(e.target.value)}
+                  placeholder="Paste ROAMLY-PROFILE:... transfer code here"
+                  className="w-full p-2 rounded-lg border border-amber-300 bg-white font-mono text-[11px] text-[#16322B]"
+                />
+                {importErr && (
+                  <div className="text-[11px] font-bold text-rose-700">{importErr}</div>
+                )}
+                <button
+                  type="button"
+                  onClick={handleImportTransferCode}
+                  className="px-3 py-1.5 rounded-lg bg-[#16322B] text-white text-[11px] font-extrabold"
+                >
+                  Load Transferred Profile →
+                </button>
+              </div>
+            )}
+
             <div className="grid grid-cols-2 gap-2.5">
               <label className="text-xs font-bold text-[#6B726E] space-y-1">
                 <span>Traveler Name</span>
@@ -736,7 +857,7 @@ export function TravelerQuizModal({ modal, onClose, onSaveTraveler }) {
                 />
               </label>
               <label className="text-xs font-bold text-[#6B726E] space-y-1">
-                <span>Role</span>
+                <span>Default Role</span>
                 <input
                   type="text"
                   value={draft.role}
@@ -767,7 +888,7 @@ export function TravelerQuizModal({ modal, onClose, onSaveTraveler }) {
         {step === 2 && (
           <div className="space-y-3">
             <h4 className="text-sm font-extrabold text-[#16322B]">
-              2. Pick their ideal daily travel pace:
+              2. Pick your ideal daily travel pace:
             </h4>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               {[
@@ -802,7 +923,7 @@ export function TravelerQuizModal({ modal, onClose, onSaveTraveler }) {
         {step === 3 && (
           <div className="space-y-3">
             <h4 className="text-sm font-extrabold text-[#16322B]">
-              3. Select their top travel interests:
+              3. Select your top travel interests:
             </h4>
             <div className="flex flex-wrap gap-2">
               {QUIZ_INTEREST_OPTIONS.map((tag) => {
@@ -886,7 +1007,7 @@ export function TravelerQuizModal({ modal, onClose, onSaveTraveler }) {
         {step === 6 && (
           <div className="space-y-3">
             <h4 className="text-sm font-extrabold text-[#16322B]">
-              6. Budget tier & profile summary:
+              6. Budget tier, flight seat preference & 1-line bio:
             </h4>
             <div className="grid grid-cols-3 gap-2">
               {['Smart Value', 'Upscale', 'Luxury'].map((tier) => (
@@ -904,28 +1025,53 @@ export function TravelerQuizModal({ modal, onClose, onSaveTraveler }) {
                 </button>
               ))}
             </div>
-            <label className="block text-xs font-bold text-[#6B726E] space-y-1">
-              <span>Optional 1-Line Travel Bio</span>
-              <input
-                type="text"
-                value={draft.styleSummary}
-                onChange={(e) => setDraft({ ...draft, styleSummary: e.target.value })}
-                placeholder="e.g., Loves misty castles, cozy bookshops & great coffee."
-                className="w-full px-3 py-2 rounded-xl border border-[#E7E1D6] bg-white text-xs text-[#16322B]"
-              />
-            </label>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <label className="text-xs font-bold text-[#6B726E] space-y-1">
+                <span>Seat Preference</span>
+                <select
+                  value={draft.seatPref || 'Window'}
+                  onChange={(e) => setDraft({ ...draft, seatPref: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-[#E7E1D6] bg-white text-xs font-bold text-[#16322B]"
+                >
+                  <option>Window</option>
+                  <option>Aisle</option>
+                  <option>Extra Legroom</option>
+                  <option>Bulkhead / Bassinet</option>
+                </select>
+              </label>
+              <label className="sm:col-span-2 text-xs font-bold text-[#6B726E] space-y-1">
+                <span>Optional 1-Line Travel Bio</span>
+                <input
+                  type="text"
+                  value={draft.styleSummary}
+                  onChange={(e) => setDraft({ ...draft, styleSummary: e.target.value })}
+                  placeholder="e.g., Loves misty castles, cozy bookshops & great coffee."
+                  className="w-full px-3 py-2 rounded-xl border border-[#E7E1D6] bg-white text-xs text-[#16322B]"
+                />
+              </label>
+            </div>
           </div>
         )}
 
         <div className="flex items-center justify-between pt-3 border-t border-[#E7E1D6]">
-          <button
-            type="button"
-            disabled={step === 1}
-            onClick={() => setStep((s) => Math.max(1, s - 1))}
-            className="inline-flex items-center gap-1 px-3 py-2 rounded-xl border border-[#E7E1D6] bg-white text-xs font-bold text-[#16322B] disabled:opacity-40"
-          >
-            <ChevronLeft className="h-3.5 w-3.5" /> Back
-          </button>
+          {step === 1 && isOnboarding ? (
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-3 py-2 rounded-xl text-xs font-bold text-[#6B726E] hover:text-[#16322B]"
+            >
+              Skip for now
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={step === 1}
+              onClick={() => setStep((s) => Math.max(1, s - 1))}
+              className="inline-flex items-center gap-1 px-3 py-2 rounded-xl border border-[#E7E1D6] bg-white text-xs font-bold text-[#16322B] disabled:opacity-40"
+            >
+              <ChevronLeft className="h-3.5 w-3.5" /> Back
+            </button>
+          )}
 
           {step < 6 ? (
             <button
@@ -939,9 +1085,10 @@ export function TravelerQuizModal({ modal, onClose, onSaveTraveler }) {
             <button
               type="button"
               onClick={handleFinish}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#C85A32] text-white text-xs font-extrabold"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#C85A32] hover:bg-[#B24D29] text-white text-xs font-extrabold shadow-sm"
             >
-              <Check className="h-3.5 w-3.5" /> Save Traveler Profile
+              <Check className="h-3.5 w-3.5" />
+              {isAccountProfile ? 'Save Portable Profile' : 'Save Traveler Profile'}
             </button>
           )}
         </div>

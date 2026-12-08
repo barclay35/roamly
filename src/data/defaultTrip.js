@@ -1,7 +1,6 @@
 // ============================================================================
-// Roamly v35.6 — Clean Slate Scotland Trip Builder + Optional Sample Demo
-// Upgraded with `destinationId`, `regionProfile`, `customHotels`, and
-// self-contained `coords` on every city so v36 global trips drop in cleanly!
+// Roamly v35.7 — Clean Slate Scotland Trip Builder (Portable Profile-Aware!)
+// + Optional Sample Scotland Demo
 // File: src/data/defaultTrip.js
 // ============================================================================
 
@@ -39,16 +38,20 @@ export const createDefaultCareAddOns = () => ({
 });
 
 /**
- * Clean Slate Scotland Trip — used automatically on fresh start or new user sign-in.
+ * Clean Slate Scotland Trip — automatically inherits the signed-in user's
+ * Portable Traveler Profile (pace, rhythm, interests, food genres, dietary,
+ * seat preference & bio) whenever available!
  */
-export const createBlankScotlandState = (user = null) => {
+export const createBlankScotlandState = (user = null, userProfile = null) => {
   const startDate = '2027-06-12';
-  const ownerName = user?.displayName || 'Lead Traveler';
+  const ownerName = userProfile?.name || user?.displayName || 'Lead Traveler';
+  const firstName = ownerName.split(' ')[0];
 
   return {
-    tripTitle: user?.displayName
-      ? `${user.displayName.split(' ')[0]}'s Scotland Trip`
-      : 'My Scotland Trip',
+    tripTitle:
+      ownerName !== 'Lead Traveler'
+        ? `${firstName}'s Scotland Trip`
+        : 'My Scotland Trip',
     startDate,
     destinationId: 'scotland',
     countryContext: 'Scotland',
@@ -98,17 +101,28 @@ export const createBlankScotlandState = (user = null) => {
         photoURL: user?.photoURL || '',
         name: ownerName,
         role: 'Lead Planner',
-        pace: 'Balanced',
-        rhythm: 'Mid-Morning',
-        budgetTier: 'Upscale',
-        interests: ['History', 'Views', 'Foodie'],
-        foodGenres: ['Scottish', 'Coffee'],
-        dietary: ['No Restrictions'],
-        styleSummary: 'Customizing this Scotland itinerary from a clean slate.',
-        passportExpiry: '',
-        ktn: '',
-        seatPref: 'Window',
-        etaStatus: 'Not Applied',
+        pace: userProfile?.pace || 'Balanced',
+        rhythm: userProfile?.rhythm || 'Mid-Morning',
+        budgetTier: userProfile?.budgetTier || 'Upscale',
+        interests:
+          userProfile?.interests?.length
+            ? userProfile.interests
+            : ['History', 'Views', 'Foodie'],
+        foodGenres:
+          userProfile?.foodGenres?.length
+            ? userProfile.foodGenres
+            : ['Scottish', 'Coffee'],
+        dietary:
+          userProfile?.dietary?.length
+            ? userProfile.dietary
+            : ['No Restrictions'],
+        styleSummary:
+          userProfile?.styleSummary ||
+          'Customizing this Scotland itinerary from a clean slate.',
+        passportExpiry: userProfile?.passportExpiry || '',
+        ktn: userProfile?.ktn || '',
+        seatPref: userProfile?.seatPref || 'Window',
+        etaStatus: userProfile?.etaStatus || 'Not Applied',
       },
     ],
     careAddOns: createDefaultCareAddOns(),
@@ -204,8 +218,7 @@ export const createBlankScotlandState = (user = null) => {
 };
 
 /**
- * Rich Sample Scotland Highlands & Skye Demo — loadable in 1 click anytime
- * from the Top-Bar Trip Switcher or Account modal.
+ * Rich Sample Scotland Highlands & Skye Demo — loadable in 1 click anytime.
  */
 export const createDemoScotlandState = () => ({
   tripTitle: 'Scotland Highlands & Skye (Demo)',
@@ -543,5 +556,5 @@ export const createDemoScotlandState = () => ({
   customPackingItems: [],
 });
 
-// Default app entry starts clean in Scotland!
-export const createInitialState = (user = null) => createBlankScotlandState(user);
+export const createInitialState = (user = null, userProfile = null) =>
+  createBlankScotlandState(user, userProfile);
