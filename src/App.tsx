@@ -1,9 +1,5 @@
 // ============================================================================
-// Roamly v35.8 — Complete Adaptive Application Shell
-// • Essential / Full Co-Pilot / VIP Presentation Modes
-// • Zero-PII Cloud Sync, Private users/{uid} Vault, Host Mode & Role Controls
-// • First-Sign-In Onboarding Quiz + Guest AI Optimization Prompt
-// • Luxury Lookbook PDF, Concierge Email Dossier, Starter Templates & Analytics
+// Roamly v35.9 — Complete Quiet-Powerhouse Application Shell
 // File: src/App.tsx
 // ============================================================================
 
@@ -14,6 +10,7 @@ import {
   Compass,
   Sparkles,
   Crown,
+  MapPin,
   Calendar,
   Briefcase,
   DollarSign,
@@ -23,16 +20,22 @@ import {
   LogIn,
   CheckCircle2,
   ShieldCheck,
+  Wrench,
+  Upload,
 } from 'lucide-react';
-import { formatMoney, STORAGE_KEY } from './utils/formatters';
+import { formatMoney, addDaysISO, STORAGE_KEY } from './utils/formatters';
 import {
   createBlankScotlandState,
   createStarterTemplateState,
 } from './data/defaultTrip';
-import { VENUES_BY_ID } from './data/catalog';
+import { VENUES_BY_ID, LOCATION_COORDS } from './data/catalog';
 import { getAllHotels, getHotelById } from './data/destinationPacks';
 import { computeDaylightInfo } from './engines/daylightEnergy';
-import { optimizeDayRoute } from './engines/scheduleEngine';
+import {
+  optimizeDayRoute,
+  optimizeTripRouteOrder,
+  buildRainSafeDay,
+} from './engines/scheduleEngine';
 import { fetchLiveFxRates } from './utils/liveApis';
 import {
   openLuxuryLookbookPdf,
@@ -64,7 +67,10 @@ import {
 import { AppErrorBoundary } from './components/UiPrimitives';
 import InteractiveMap from './components/InteractiveMap';
 import VipPresentationView from './components/VipPresentationView';
+import StatusRailAndAlerts from './components/StatusRailAndAlerts';
+import ToolboxDrawer from './components/ToolboxDrawer';
 
+import RouteBuilderTab from './tabs/RouteBuilderTab';
 import { TripTab } from './tabs/TripTab';
 import { TravelHubTab } from './tabs/TravelHubTab';
 import { BudgetTab } from './tabs/BudgetTab';
@@ -82,8 +88,11 @@ import {
 } from './modals/LegalAndConciergeModals';
 import { HotelSwapModal, HubEditModal } from './modals/AirportAndTripModals';
 import { EmergencyVaultModal } from './modals/UltimateCoPilotModals';
+import EmergencySosModal from './modals/EmergencySosModal';
+import ImportBookingModal from './modals/ImportBookingModal';
 
 const DARK_MODE_KEY = 'roamly_dark_mode';
+const EASY_READ_KEY = 'roamly_easy_read';
 const GUEST_PROMPT_KEY = 'roamly_guest_prompt_dismissed';
 
 const safeTrack = (name: string, props: Record<string, any> = {}) => {
@@ -113,13 +122,21 @@ function RoamlyMain() {
     }
   });
 
+  const [easyRead, setEasyRead] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(EASY_READ_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  });
+
   const [uiMode, setUiMode] = useState<'essential' | 'copilot' | 'vip'>(
     () => (readRequestedViewFromUrl() as any) || 'copilot'
   );
-  const [activeTab, setActiveTab] = useState<'trip' | 'hub' | 'budget'>('trip');
+  const [activeTab, setActiveTab] = useState<'route' | 'itinerary' | 'hub' | 'budget'>('itinerary');
   const [activeDayIndex, setActiveDayIndex] = useState<number>(0);
+  const [dismissedAlertIds, setDismissedAlertIds] = useState<string[]>([]);
 
-  // Auth, Profile & Cloud Sync
   const [authResolved, setAuthResolved] = useState(false);
   const [user, setUser] = useState<any>(null);
   const [userProfile, setUserProfile] = useState<any>(null);
@@ -129,7 +146,9 @@ function RoamlyMain() {
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
   const [hostMode, setHostMode] = useState<boolean>(false);
 
-  // Modals
+  const [toolboxOpen, setToolboxOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [sosOpen, setSosOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [quizOpen, setQuizOpen] = useState(false);
   const [quizOnboarding, setQuizOnboarding] = useState(false);
@@ -156,7 +175,6 @@ function RoamlyMain() {
     setTimeout(() => setToast(''), 3200);
   }, []);
 
-  // Persist local state & dark mode
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
@@ -175,12 +193,19 @@ function RoamlyMain() {
     }
   }, [darkMode]);
 
-  // Live FX fetch on mount
+  useEffect(() => {
+    document.documentElement.classList.toggle('rp-easy-read', easyRead);
+    try {
+      localStorage.setItem(EASY_READ_KEY, String(easyRead));
+    } catch {
+      // ignore
+    }
+  }, [easyRead]);
+
   useEffect(() => {
     fetchLiveFxRates();
   }, []);
 
-  // Auth listener + First-Sign-In Onboarding Quiz + Private Vault hydration
   useEffect(() => {
     return subscribeToAuth(async (fbUser: any) => {
       setUser(fbUser);
@@ -223,7 +248,6 @@ function RoamlyMain() {
     });
   }, [showToast]);
 
-  // Guest AI Optimization Prompt
   useEffect(() => {
     if (!authResolved || user) return;
     try {
@@ -260,7 +284,190 @@ function RoamlyMain() {
     };
   }, [activeDay, state]);
 
-  // Cloud Sync Now
+  const handleAddCity = ({ name, nights = 2, hotelId = 'h_balmoral', coords = null, starterStop = null }: any) => {
+    const cityId = `c_${Date.now()}`;
+    const resolvedCoords = coords || LOCATION_COORDS[name] || LOCATION_COORDS.Edinburgh;
+    setState((prev: any) => {
+      const finaleIdx = (prev.cities || []).findIndex((c: any) => (Number(c.nights) || 0) === 0);
+      const newCity = { id: cityId, name, nights, hotelId, payMode: 'cash', coords: resolvedCoords };
+      const nextCities = [...(prev.cities || [])];
+      if (finaleIdx >= 0) nextCities.splice(finaleIdx, 0, newCity);
+      else nextCities.push(newCity);
+
+      const newDays = Array.from({ length: Math.max(1, nights) }).map((_, i) => ({
+        id: `d_${cityId}_${i}`,
+        dayNum: 1,
+        date: prev.startDate,
+        cityId,
+        city: name,
+        weather: { condition: 'partly', tempF: 60, rainChance: 30 },
+        stops: i === 0 && starterStop ? [{ id: `s_start_${Date.now()}`, ...starterStop }] : [],
+      }));
+
+      const nextDays = [...(prev.days || [])];
+      if (finaleIdx >= 0) {
+        const finaleCityId = prev.cities[finaleIdx].id;
+        const pos = nextDays.findIndex((d: any) => d.cityId === finaleCityId);
+        if (pos >= 0) nextDays.splice(pos, 0, ...newDays);
+        else nextDays.push(...newDays);
+      } else {
+        nextDays.push(...newDays);
+      }
+
+      const redated = nextDays.map((d: any, idx: number) => ({
+        ...d,
+        dayNum: idx + 1,
+        date: addDaysISO(prev.startDate, idx),
+      }));
+
+      return { ...prev, cities: nextCities, days: redated };
+    });
+    showToast(`Added ${name} (${nights} nt) to your route!`);
+  };
+
+  const handleAdjustCityNights = (cityId: string, delta: number) => {
+    setState((prev: any) => {
+      const target = (prev.cities || []).find((c: any) => c.id === cityId);
+      if (!target) return prev;
+      const nextNights = Math.max(1, (target.nights || 1) + delta);
+      if (nextNights === target.nights) return prev;
+
+      const nextCities = prev.cities.map((c: any) =>
+        c.id === cityId ? { ...c, nights: nextNights } : c
+      );
+      let nextDays = [...(prev.days || [])];
+      if (delta > 0) {
+        let lastIdx = -1;
+        nextDays.forEach((d: any, i: number) => {
+          if (d.cityId === cityId) lastIdx = i;
+        });
+        const extra = {
+          id: `d_ex_${Date.now()}`,
+          dayNum: 1,
+          date: prev.startDate,
+          cityId,
+          city: target.name,
+          weather: { condition: 'partly', tempF: 60, rainChance: 25 },
+          stops: [],
+        };
+        nextDays.splice(lastIdx >= 0 ? lastIdx + 1 : nextDays.length, 0, extra);
+      } else {
+        const indices: number[] = [];
+        nextDays.forEach((d: any, i: number) => {
+          if (d.cityId === cityId) indices.push(i);
+        });
+        if (indices.length > 1) nextDays.splice(indices[indices.length - 1], 1);
+      }
+
+      nextDays = nextDays.map((d: any, idx: number) => ({
+        ...d,
+        dayNum: idx + 1,
+        date: addDaysISO(prev.startDate, idx),
+      }));
+      return { ...prev, cities: nextCities, days: nextDays };
+    });
+  };
+
+  const handleReorderCity = (cityId: string, dir: 'up' | 'down') => {
+    setState((prev: any) => {
+      const idx = (prev.cities || []).findIndex((c: any) => c.id === cityId);
+      const swapIdx = dir === 'up' ? idx - 1 : idx + 1;
+      if (idx < 0 || swapIdx < 0 || swapIdx >= prev.cities.length) return prev;
+      if ((prev.cities[swapIdx].nights || 0) === 0) return prev;
+      const nextCities = [...prev.cities];
+      [nextCities[idx], nextCities[swapIdx]] = [nextCities[swapIdx], nextCities[idx]];
+
+      const orderedDays: any[] = [];
+      nextCities.forEach((c: any) => {
+        (prev.days || []).forEach((d: any) => {
+          if (d.cityId === c.id) orderedDays.push(d);
+        });
+      });
+      const redated = orderedDays.map((d: any, i: number) => ({
+        ...d,
+        dayNum: i + 1,
+        date: addDaysISO(prev.startDate, i),
+      }));
+      return { ...prev, cities: nextCities, days: redated };
+    });
+    showToast('Reordered trip cities & updated dates.');
+  };
+
+  const handleRemoveCity = (cityId: string) => {
+    setState((prev: any) => {
+      const nextCities = (prev.cities || []).filter((c: any) => c.id !== cityId);
+      const nextDays = (prev.days || [])
+        .filter((d: any) => d.cityId !== cityId)
+        .map((d: any, i: number) => ({
+          ...d,
+          dayNum: i + 1,
+          date: addDaysISO(prev.startDate, i),
+        }));
+      return { ...prev, cities: nextCities, days: nextDays };
+    });
+    showToast('Removed city from trip.');
+  };
+
+  const handleOptimizeTripRoute = () => {
+    const res = optimizeTripRouteOrder(state);
+    if (!res.changed) {
+      showToast('Your multi-city route loop is already optimal!');
+      return;
+    }
+    setState((prev: any) => ({ ...prev, cities: res.nextCities, days: res.nextDays }));
+    showToast(`AI optimized route loop — saved ${res.savedMiles} mi!`);
+  };
+
+  const handleApplyRainSafe = (dayId: string) => {
+    const target = days.find((d: any) => d.id === dayId);
+    if (!target) return;
+    const { nextStops, swappedCount } = buildRainSafeDay(target, state);
+    if (swappedCount === 0) {
+      showToast('All stops on this day are already rain-safe!');
+      return;
+    }
+    setState((prev: any) => ({
+      ...prev,
+      days: prev.days.map((d: any) => (d.id === dayId ? { ...d, stops: nextStops } : d)),
+    }));
+    showToast(`Swapped ${swappedCount} outdoor stop(s) to rain-safe indoor picks!`);
+  };
+
+  const handleConfirmExternalImport = (booking: any, targetDayIdx: number) => {
+    const newStop = {
+      id: `s_imp_${Date.now()}`,
+      title: booking.title,
+      startTime: booking.time || '10:00',
+      time: booking.time || '10:00',
+      durationMins: booking.durationMins || 90,
+      category: booking.category || 'Sightseeing',
+      location: booking.location || '',
+      costUSD: Number(booking.costUSD) || 0,
+      confirmationRef: booking.confirmationRef || '',
+      notes: booking.notes || '',
+    };
+    const newWallet = {
+      id: `w_imp_${Date.now()}`,
+      title: booking.title,
+      provider: booking.provider || 'External Booking',
+      code: booking.confirmationRef || 'IMPORTED',
+      status: 'Confirmed',
+      costUSD: Number(booking.costUSD) || 0,
+      freeCancelBy: booking.freeCancelBy || '',
+    };
+    setState((prev: any) => ({
+      ...prev,
+      wallet: [newWallet, ...(prev.wallet || [])],
+      days: (prev.days || []).map((d: any, i: number) =>
+        i === targetDayIdx ? { ...d, stops: [...(d.stops || []), newStop] } : d
+      ),
+    }));
+    setActiveDayIndex(targetDayIdx);
+    setActiveTab('itinerary');
+    safeTrack('external_booking_imported', { category: booking.category });
+    showToast(`Imported "${booking.title}" to Day ${targetDayIdx + 1} & Wallet!`);
+  };
+
   const handleSyncNow = async () => {
     if (!user) return;
     setSyncStatus('syncing');
@@ -277,7 +484,6 @@ function RoamlyMain() {
       });
       setLastSyncedAt(new Date().toISOString());
       setSyncStatus('idle');
-      safeTrack('cloud_sync_now');
       showToast('Synced to Cloud (Zero-PII verified)!');
     } catch {
       setSyncStatus('error');
@@ -288,10 +494,7 @@ function RoamlyMain() {
   const handleSaveProfile = async (profile: any) => {
     setUserProfile(profile);
     if (profile.uiMode) setUiMode(profile.uiMode);
-    if (user) {
-      await saveUserTravelerProfile(user, profile);
-    }
-    safeTrack('portable_profile_saved', { uiMode: profile.uiMode });
+    if (user) await saveUserTravelerProfile(user, profile);
     showToast('Portable Traveler Profile saved!');
   };
 
@@ -305,7 +508,6 @@ function RoamlyMain() {
         i === dayIdx ? { ...d, stops: res.nextStops } : d
       ),
     }));
-    safeTrack('ai_optimize_day');
     showToast('AI optimized day order & timing!');
   };
 
@@ -318,8 +520,8 @@ function RoamlyMain() {
         const stops = d.stops || [];
         const exists = stops.some((s: any) => s.id === savedItem.id);
         const nextStops = exists
-          ? stops.map((s: any) => (s.id === savedItem.id ? { ...s, ...savedItem, startTime: savedItem.time } : s))
-          : [...stops, { id: `s_${Date.now()}`, ...savedItem, startTime: savedItem.time }];
+          ? stops.map((s: any) => (s.id === savedItem.id ? { ...s, ...savedItem } : s))
+          : [...stops, { id: `s_${Date.now()}`, ...savedItem }];
         return { ...d, stops: nextStops };
       }),
     }));
@@ -339,7 +541,6 @@ function RoamlyMain() {
   const handleExportLookbook = () => {
     const mergedHotels = Object.fromEntries(getAllHotels(state).map((h: any) => [h.id, h]));
     openLuxuryLookbookPdf(state, VENUES_BY_ID, mergedHotels, { hideCosts: hostMode });
-    safeTrack('export_lookbook_pdf');
   };
 
   const packingList = useMemo(() => {
@@ -359,29 +560,27 @@ function RoamlyMain() {
   }, [state.customPackingItems, state.packingChecked]);
 
   return (
-    <div className="min-h-screen bg-[#FAF8F4] dark:bg-slate-950 text-slate-900 dark:text-slate-100 pb-16">
-      {/* Header */}
-      <header className="sticky top-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur border-b border-slate-200 dark:border-slate-800">
+    <div className="min-h-screen bg-[#FDFBF7] dark:bg-[#0B1412] text-[#1F2E28] dark:text-[#EDF5F1] pb-16 transition-colors">
+      <header className="sticky top-0 z-30 bg-[#FDFBF7]/95 dark:bg-[#0B1412]/95 backdrop-blur border-b border-[#E6DEC8] dark:border-slate-800">
         <div className="max-w-6xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <div className="h-9 w-9 rounded-xl bg-[#16322B] text-amber-300 flex items-center justify-center">
+            <div className="h-9 w-9 rounded-xl bg-[#1E5647] text-amber-300 flex items-center justify-center shadow-xs">
               <Compass className="h-5 w-5" />
             </div>
             <div>
               <div className="flex items-center gap-1.5">
                 <span className="font-extrabold text-base">Roamly</span>
-                <span className="px-1.5 py-0.5 rounded-full bg-[#16322B] text-white text-[10px] font-bold">
-                  v35.8
+                <span className="px-1.5 py-0.5 rounded-full bg-[#C85A32] text-white text-[10px] font-bold">
+                  v35.9
                 </span>
               </div>
-              <p className="text-[11px] text-slate-500 truncate max-w-[200px]">
+              <p className="text-[11px] text-[#5C6B64] dark:text-slate-400 truncate max-w-[200px]">
                 {state.tripTitle}
               </p>
             </div>
           </div>
 
-          {/* 3-Mode Adaptive Experience Switcher */}
-          <div className="flex items-center p-1 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+          <div className="flex items-center p-1 rounded-xl bg-[#F7F2E8] dark:bg-slate-800 border border-[#E6DEC8] dark:border-slate-700">
             {[
               { id: 'essential', label: 'Essential', icon: Compass },
               { id: 'copilot', label: 'Co-Pilot', icon: Sparkles },
@@ -393,14 +592,11 @@ function RoamlyMain() {
                 <button
                   key={m.id}
                   type="button"
-                  onClick={() => {
-                    setUiMode(m.id as any);
-                    safeTrack('ui_mode_changed', { mode: m.id });
-                  }}
-                  className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition ${
+                  onClick={() => setUiMode(m.id as any)}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold transition min-h-[34px] ${
                     active
-                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
-                      : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+                      ? 'bg-white dark:bg-slate-900 text-[#1F2E28] dark:text-white shadow-xs'
+                      : 'text-[#5C6B64] dark:text-slate-400 hover:text-[#1F2E28] dark:hover:text-white'
                   }`}
                 >
                   <Icon className="h-3.5 w-3.5" />
@@ -410,31 +606,53 @@ function RoamlyMain() {
             })}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2">
+            <button
+              type="button"
+              onClick={() => setImportOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#C85A32] hover:opacity-90 text-white text-xs font-extrabold min-h-[38px]"
+            >
+              <Upload className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Import</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setToolboxOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#E6DEC8] dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold min-h-[38px]"
+              aria-label="Open Tools and Accessibility Drawer"
+            >
+              <Wrench className="h-3.5 w-3.5 text-[#1E5647] dark:text-emerald-400" />
+              <span className="hidden sm:inline">Tools</span>
+            </button>
+
             <button
               type="button"
               onClick={() => setDarkMode((d) => !d)}
-              className="p-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
-              aria-label="Toggle dark mode"
+              className="p-2 rounded-xl border border-[#E6DEC8] dark:border-slate-700 bg-white dark:bg-slate-800 min-h-[38px] min-w-[38px] flex items-center justify-center"
+              aria-label={darkMode ? 'Switch to Bright Cream Day Mode' : 'Switch to Night Mode'}
+              title={darkMode ? 'Switch to Bright Cream Day Mode' : 'Switch to Night Mode'}
             >
-              {darkMode ? <Sun className="h-4 w-4 text-amber-400" /> : <Moon className="h-4 w-4" />}
+              {darkMode ? <Sun className="h-4 w-4 text-amber-400" /> : <Moon className="h-4 w-4 text-[#1E5647]" />}
             </button>
+
             <button
               type="button"
               onClick={() => setGroupOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-[#E6DEC8] dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold min-h-[38px]"
             >
-              <Users className="h-3.5 w-3.5 text-teal-600" />
-              <span className="hidden sm:inline">Group</span>
+              <Users className="h-3.5 w-3.5 text-[#1E5647] dark:text-emerald-400" />
+              <span className="hidden md:inline">Group</span>
             </button>
+
             <button
               type="button"
               onClick={() => setAccountOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#16322B] text-white text-xs font-semibold"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#1E5647] text-white text-xs font-bold min-h-[38px]"
             >
               {user ? (
                 <>
-                  <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
+                  <ShieldCheck className="h-3.5 w-3.5 text-emerald-300" />
                   <span>{user.displayName?.split(' ')[0] || 'Account'}</span>
                 </>
               ) : (
@@ -447,12 +665,12 @@ function RoamlyMain() {
           </div>
         </div>
 
-        {/* Navigation Tabs (Hidden in VIP Editorial Book Mode) */}
         {uiMode !== 'vip' && (
-          <div className="max-w-6xl mx-auto px-4 pb-2.5 flex items-center gap-1.5">
+          <div className="max-w-6xl mx-auto px-4 pb-2.5 flex items-center gap-1.5 overflow-x-auto">
             {[
-              { id: 'trip', label: uiMode === 'essential' ? 'Daily Plan' : 'Itinerary & Map', icon: Calendar },
-              { id: 'hub', label: uiMode === 'essential' ? 'Packing & Guide' : 'Travel Hub & Vault', icon: Briefcase },
+              { id: 'route', label: 'Trip', icon: MapPin },
+              { id: 'itinerary', label: uiMode === 'essential' ? 'Daily Plan' : 'Itinerary', icon: Calendar },
+              { id: 'hub', label: uiMode === 'essential' ? 'Packing & Guide' : 'Travel Hub', icon: Briefcase },
               ...(!hostMode ? [{ id: 'budget', label: 'Budget', icon: DollarSign }] : []),
             ].map((t) => {
               const Icon = t.icon;
@@ -461,10 +679,10 @@ function RoamlyMain() {
                   key={t.id}
                   type="button"
                   onClick={() => setActiveTab(t.id as any)}
-                  className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold transition ${
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-extrabold transition shrink-0 min-h-[36px] ${
                     activeTab === t.id
-                      ? 'bg-[#16322B] text-white'
-                      : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                      ? 'bg-[#1E5647] text-white shadow-xs'
+                      : 'text-[#5C6B64] dark:text-slate-400 hover:bg-[#F7F2E8] dark:hover:bg-slate-800'
                   }`}
                 >
                   <Icon className="h-3.5 w-3.5" />
@@ -476,17 +694,59 @@ function RoamlyMain() {
         )}
       </header>
 
-      {/* Main Content */}
-      <main className="max-w-6xl mx-auto px-4 py-6">
+      <main className="max-w-6xl mx-auto px-4 py-5 space-y-5">
+        <StatusRailAndAlerts
+          state={state}
+          activeDay={activeDay}
+          uiMode={uiMode}
+          onOpenEmergencySos={() => setSosOpen(true)}
+          onOpenTravelCheck={() => setActiveTab('hub')}
+          onApplyRainSafePlan={handleApplyRainSafe}
+          dismissedAlertIds={dismissedAlertIds}
+          onDismissAlertId={(id: string) => setDismissedAlertIds((prev) => [...prev, id])}
+        />
+
         {uiMode === 'vip' ? (
           <VipPresentationView
             state={state}
             hideCosts={hostMode}
             onExitVipMode={() => setUiMode('copilot')}
             onOpenConciergeEmail={() => setConciergeOpen(true)}
-            onOpenEmergencyVault={() => setVaultOpen(true)}
+            onOpenEmergencyVault={() => setSosOpen(true)}
           />
-        ) : activeTab === 'trip' ? (
+        ) : activeTab === 'route' ? (
+          <RouteBuilderTab
+            state={state}
+            userProfile={userProfile}
+            hostMode={hostMode}
+            formatMoney={formatMoney}
+            onAddCity={handleAddCity}
+            onRemoveCity={handleRemoveCity}
+            onAdjustNights={handleAdjustCityNights}
+            onReorderCity={handleReorderCity}
+            onAssignHotel={(cityId: string, hotelId: string) => {
+              setState((prev: any) => ({
+                ...prev,
+                cities: prev.cities.map((c: any) => (c.id === cityId ? { ...c, hotelId } : c)),
+              }));
+              showToast('Updated hotel selection!');
+            }}
+            onUpdateTripMeta={(patch: any) =>
+              setState((prev: any) => {
+                const nextStart = patch.startDate || prev.startDate;
+                const nextDays = patch.startDate
+                  ? (prev.days || []).map((d: any, idx: number) => ({
+                      ...d,
+                      date: addDaysISO(nextStart, idx),
+                    }))
+                  : prev.days;
+                return { ...prev, ...patch, days: nextDays };
+              })
+            }
+            onOptimizeTripRoute={handleOptimizeTripRoute}
+            onOpenHotelSwapModal={(cityId: string) => setStayModalCityId(cityId)}
+          />
+        ) : activeTab === 'itinerary' ? (
           <TripTab
             trip={{ ...state, activeStay }}
             days={days}
@@ -578,12 +838,11 @@ function RoamlyMain() {
         )}
       </main>
 
-      {/* Guest AI Optimization Sign-In Prompt */}
       {guestPromptOpen && !user && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 backdrop-blur-xs p-4">
-          <div className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl p-6 space-y-4">
-            <h3 className="text-base font-bold">Personalize Your AI Travel Co-Pilot</h3>
-            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+          <div className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-[#E6DEC8] dark:border-slate-800 shadow-2xl p-6 space-y-4">
+            <h3 className="text-base font-extrabold">Personalize Your AI Travel Co-Pilot</h3>
+            <p className="text-xs text-[#5C6B64] dark:text-slate-300 leading-relaxed">
               To better assist the AI optimization, create an account or sign in to build your
               Portable Traveler Profile.
             </p>
@@ -591,7 +850,7 @@ function RoamlyMain() {
               <button
                 type="button"
                 onClick={dismissGuestPrompt}
-                className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold"
+                className="px-4 py-2 rounded-xl border border-[#E6DEC8] dark:border-slate-700 text-xs font-bold min-h-[40px]"
               >
                 Continue as Guest
               </button>
@@ -601,7 +860,7 @@ function RoamlyMain() {
                   dismissGuestPrompt();
                   setAccountOpen(true);
                 }}
-                className="px-4 py-2 rounded-xl bg-teal-600 text-white text-xs font-bold"
+                className="px-4 py-2 rounded-xl bg-[#1E5647] text-white text-xs font-extrabold min-h-[40px]"
               >
                 Create Account / Sign In
               </button>
@@ -610,7 +869,36 @@ function RoamlyMain() {
         </div>
       )}
 
-      {/* Modals */}
+      <ToolboxDrawer
+        isOpen={toolboxOpen}
+        onClose={() => setToolboxOpen(false)}
+        easyRead={easyRead}
+        onToggleEasyRead={setEasyRead}
+        onOpenImportBooking={() => setImportOpen(true)}
+        onOpenEmergencySos={() => setSosOpen(true)}
+        onOpenTemplates={() => setTemplatesOpen(true)}
+        onOpenConciergeEmail={() => setConciergeOpen(true)}
+        onExportLookbookPdf={handleExportLookbook}
+        onOpenProfileQuiz={() => {
+          setQuizOnboarding(false);
+          setQuizOpen(true);
+        }}
+      />
+
+      <ImportBookingModal
+        isOpen={importOpen}
+        onClose={() => setImportOpen(false)}
+        days={days}
+        defaultDayIndex={activeDayIndex}
+        onConfirmImport={handleConfirmExternalImport}
+      />
+
+      <EmergencySosModal
+        isOpen={sosOpen}
+        onClose={() => setSosOpen(false)}
+        state={state}
+      />
+
       <AccountAndSyncModal
         isOpen={accountOpen}
         onClose={() => setAccountOpen(false)}
@@ -696,6 +984,9 @@ function RoamlyMain() {
         onClose={() => setActivityModal({ open: false, dayIdx: 0, item: null })}
         initialActivity={activityModal.item}
         dayLabel={activeDay ? `Day ${activeDay.dayNum} · ${activeDay.city}` : ''}
+        dayCity={activeDay?.city || ''}
+        dayWeather={activeDay?.weather || null}
+        userProfile={userProfile}
         hostMode={hostMode}
         uiMode={uiMode}
         onSaveActivity={handleSaveActivity}
@@ -778,8 +1069,12 @@ function RoamlyMain() {
       />
 
       {toast && (
-        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-full bg-[#16322B] text-white text-xs font-bold shadow-xl flex items-center gap-2">
-          <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-full bg-[#1E5647] text-white text-xs font-extrabold shadow-xl flex items-center gap-2"
+        >
+          <CheckCircle2 className="h-4 w-4 text-emerald-300" />
           <span>{toast}</span>
         </div>
       )}

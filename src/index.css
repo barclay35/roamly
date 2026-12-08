@@ -1,173 +1,88 @@
 /* ============================================================================
- * Roamly v35.6 — Base Typography & Polished Night-Flight Dark Mode Theme
+ * Roamly v35.9 — Bright Warm Cream Day Mode, Deep Night Mode &
+ * WCAG 2.2 AA Outdoor High-Contrast Easy-Read Accessibility Theme
  * File: src/index.css
  * ============================================================================ */
 
- body {
+ :root {
+  --roam-bg: #FDFBF7;
+  --roam-surface: #FFFFFF;
+  --roam-surface-soft: #F7F2E8;
+  --roam-border: #E6DEC8;
+  --roam-ink: #1F2E28;
+  --roam-muted: #5C6B64;
+  --roam-accent: #C85A32;
+  --roam-brand: #1E5647;
+}
+
+body {
   margin: 0;
-  background-color: #FAF8F4;
+  background-color: var(--roam-bg);
+  color: var(--roam-ink);
   font-family: Inter, system-ui, -apple-system, sans-serif;
   transition: background-color 0.2s ease, color 0.2s ease;
 }
 
-/* Night-Flight Dark Mode (activated via html.rp-dark) */
+/* Bright Warm Cream Day Mode helpers */
+html:not(.dark):not(.rp-dark) body {
+  background-color: #FDFBF7;
+  color: #1F2E28;
+}
+
+/* Distinct Deep Night Mode */
+html.dark,
 html.rp-dark {
   color-scheme: dark;
+  --roam-bg: #0B1412;
+  --roam-surface: #13211E;
+  --roam-surface-soft: #1A2D28;
+  --roam-border: #273F39;
+  --roam-ink: #EDF5F1;
+  --roam-muted: #9DB5AC;
 }
 
-html.rp-dark body,
-html.rp-dark .bg-\[\#FAF8F4\] {
-  background-color: #0D1614 !important;
-  color: #E7F0EC !important;
+html.dark body,
+html.rp-dark body {
+  background-color: #0B1412 !important;
+  color: #EDF5F1 !important;
 }
 
-html.rp-dark .bg-white,
-html.rp-dark .bg-white\/95 {
-  background-color: #152320 !important;
+/* WCAG 2.2 AA: Clear, Unobscured Keyboard Focus Ring */
+:focus-visible {
+  outline: 3px solid #C85A32 !important;
+  outline-offset: 2px !important;
 }
 
-html.rp-dark .bg-\[\#FAF8F4\]\/70,
-html.rp-dark .bg-\[\#FAF8F4\]\/60,
-html.rp-dark .bg-\[\#FAF8F4\]\/50,
-html.rp-dark .bg-\[\#FAF8F4\]\/80 {
-  background-color: #1A2B27 !important;
+/* WCAG 2.2 AA: Outdoor Glare / Easy-Read High-Contrast Mode */
+html.rp-easy-read {
+  font-size: 112.5%;
 }
 
-html.rp-dark .border-\[\#E7E1D6\] {
-  border-color: #273D37 !important;
+html.rp-easy-read body {
+  letter-spacing: 0.01em;
+  line-height: 1.6;
 }
 
-html.rp-dark .text-\[\#16322B\] {
-  color: #EAF3EF !important;
-}
-
-html.rp-dark .text-\[\#6B726E\] {
-  color: #9FB5AE !important;
-}
-
-html.rp-dark input,
-html.rp-dark select,
-html.rp-dark textarea {
-  background-color: #101C19 !important;
-  color: #EAF3EF !important;
-  border-color: #2E4841 !important;
-}
-
-/* v35.6: Crisp dark keycaps (<kbd>) & subtle scrollbars */
-html.rp-dark kbd {
-  background-color: #0D1614 !important;
-  color: #D1E3DC !important;
-  border-color: #2E4841 !important;
-}
-
-html.rp-dark ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
-}
-
-html.rp-dark ::-webkit-scrollbar-track {
-  background: #0D1614;
-}
-
-html.rp-dark ::-webkit-scrollbar-thumb {
-  background: #273D37;
-  border-radius: 9999px;
-}
-
-html.rp-dark ::-webkit-scrollbar-thumb:hover {
-  background: #385950;
-}
-
-/* Soft translucent tinted badges in Night-Flight Dark Mode */
-html.rp-dark .bg-emerald-50,
-html.rp-dark .bg-emerald-50\/70,
-html.rp-dark .bg-emerald-50\/50,
-html.rp-dark .bg-emerald-50\/40,
-html.rp-dark .bg-emerald-50\/30 {
-  background-color: rgba(16, 185, 129, 0.14) !important;
-  border-color: rgba(16, 185, 129, 0.35) !important;
-}
-
-html.rp-dark .bg-sky-50,
-html.rp-dark .bg-sky-50\/80,
-html.rp-dark .bg-sky-50\/40 {
-  background-color: rgba(14, 165, 233, 0.14) !important;
-  border-color: rgba(56, 189, 248, 0.35) !important;
-}
-
-html.rp-dark .bg-amber-50,
-html.rp-dark .bg-amber-50\/80,
-html.rp-dark .bg-amber-50\/70,
-html.rp-dark .bg-amber-50\/60,
-html.rp-dark .bg-amber-50\/50,
-html.rp-dark .bg-amber-50\/40 {
-  background-color: rgba(245, 158, 11, 0.14) !important;
-  border-color: rgba(245, 158, 11, 0.35) !important;
-}
-
-html.rp-dark .bg-rose-50,
-html.rp-dark .bg-rose-50\/70,
-html.rp-dark .bg-rose-50\/40,
-html.rp-dark .bg-\[\#FFF6F2\] {
-  background-color: rgba(244, 63, 94, 0.14) !important;
-  border-color: rgba(244, 63, 94, 0.35) !important;
-}
-
-html.rp-dark .bg-indigo-50\/60,
-html.rp-dark .bg-indigo-50\/70,
-html.rp-dark .bg-indigo-50\/40,
-html.rp-dark .bg-teal-50,
-html.rp-dark .bg-teal-50\/40,
-html.rp-dark .bg-orange-50,
-html.rp-dark .bg-orange-50\/70 {
-  background-color: rgba(99, 102, 241, 0.14) !important;
-  border-color: rgba(129, 140, 248, 0.35) !important;
-}
-
-html.rp-dark .text-emerald-900,
-html.rp-dark .text-emerald-950,
-html.rp-dark .text-emerald-800 {
-  color: #6EE7B7 !important;
-}
-
-html.rp-dark .text-sky-900,
-html.rp-dark .text-sky-950 {
-  color: #7DD3FC !important;
-}
-
-html.rp-dark .text-amber-900,
-html.rp-dark .text-amber-950,
-html.rp-dark .text-amber-800 {
-  color: #FCD34D !important;
-}
-
-html.rp-dark .text-rose-900,
-html.rp-dark .text-rose-950,
-html.rp-dark .text-rose-800,
-html.rp-dark .text-\[\#9A3D1C\] {
-  color: #FDA4AF !important;
-}
-
-html.rp-dark .text-indigo-900,
-html.rp-dark .text-indigo-950,
-html.rp-dark .text-teal-950 {
-  color: #A5B4FC !important;
-}
-
-/* Keep the Translated Chef Allergy Card crisp high-contrast white & red */
-html.rp-dark .rp-keep-light {
+html.rp-easy-read:not(.dark) body {
   background-color: #FFFFFF !important;
-  color: #16322B !important;
+  color: #000000 !important;
 }
 
-/* Subtle dark-mode dim on bright street map tiles + readable Leaflet popups */
-html.rp-dark .leaflet-tile-pane {
-  filter: brightness(0.84) contrast(1.06);
+html.rp-easy-read:not(.dark) .border,
+html.rp-easy-read:not(.dark) [class*="border-"] {
+  border-color: #334155 !important;
 }
 
-html.rp-dark .leaflet-popup-content-wrapper,
-html.rp-dark .leaflet-popup-tip {
-  background-color: #152320 !important;
-  color: #EAF3EF !important;
-  border: 1px solid #273D37;
+html.rp-easy-read * {
+  animation-duration: 0.001ms !important;
+  transition-duration: 0.001ms !important;
+}
+
+/* Respect OS Reduced Motion */
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 0.001ms !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
 }
