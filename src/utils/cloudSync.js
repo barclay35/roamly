@@ -1,7 +1,6 @@
 // ============================================================================
-// Roamly v35.5 — Complete Auth (Google + Email/Password + Password Reset)
-// & Real-Time Collaborative Cloud Trip Management (Create, Join, Rename,
-// Duplicate, Delete & Live Activity Sync)
+// Roamly v35.5 (Hardened) — Secret-Free Environment Config, Stronger Unguessable
+// Invite Codes (ROAM-XXXX-XXXX), Complete Auth & Collaborative Cloud Sync
 // File: src/utils/cloudSync.js
 // ============================================================================
 
@@ -28,16 +27,18 @@ import {
 } from 'firebase/firestore';
 
 // ----------------------------------------------------------------------------
-// PASTE YOUR 6-LINE FIREBASE WEB CONFIG HERE (Keep your existing keys!)
+// Loaded safely from Vercel Environment Variables (or local .env.local).
+// Zero keys are ever stored in GitHub source code!
 // ----------------------------------------------------------------------------
+const env = (typeof import.meta !== 'undefined' && import.meta.env) || {};
+
 export const FIREBASE_CONFIG = {
-  apiKey: "AIzaSyDiYQlDlUeIypNDarol8du0fS5C7Bq18Uk",
-  authDomain: "roamly-ecf8d.firebaseapp.com",
-  projectId: "roamly-ecf8d",
-  storageBucket: "roamly-ecf8d.firebasestorage.app",
-  messagingSenderId: "662638274714",
-  appId: "1:662638274714:web:993f492f1ededd74949723",
-  measurementId: "G-VDRKE3YWWS"
+  apiKey: env.VITE_FIREBASE_API_KEY || '',
+  authDomain: env.VITE_FIREBASE_AUTH_DOMAIN || '',
+  projectId: env.VITE_FIREBASE_PROJECT_ID || '',
+  storageBucket: env.VITE_FIREBASE_STORAGE_BUCKET || '',
+  messagingSenderId: env.VITE_FIREBASE_MESSAGING_SENDER_ID || '',
+  appId: env.VITE_FIREBASE_APP_ID || '',
 };
 
 // Unique per-tab ID so real-time cloud echoes never overwrite local typing
@@ -64,9 +65,6 @@ const getServices = () => {
   return { auth: authInstance, db: dbInstance };
 };
 
-/**
- * Strips `undefined` keys deeply because Cloud Firestore rejects undefined values.
- */
 const sanitizeForFirestore = (obj) => JSON.parse(JSON.stringify(obj));
 
 const formatFirebaseUser = (u) => {
@@ -105,15 +103,26 @@ const friendlyAuthError = (err) => {
 };
 
 /**
- * Generates a short, memorable 4-character invite code (e.g., "ROAM-7K2P").
+ * Generates a cryptographically strong, unguessable 8-character invite code
+ * (e.g., "ROAM-7K2P-9M4X" -> >1.09 trillion combinations) so nobody can guess trips.
  */
 export const generateTripInviteCode = () => {
   const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  let suffix = '';
-  for (let i = 0; i < 4; i += 1) {
-    suffix += alphabet[Math.floor(Math.random() * alphabet.length)];
+  const randomBytes = new Uint8Array(8);
+  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+    crypto.getRandomValues(randomBytes);
+  } else {
+    for (let i = 0; i < 8; i += 1) {
+      randomBytes[i] = Math.floor(Math.random() * 256);
+    }
   }
-  return `ROAM-${suffix}`;
+  let part1 = '';
+  let part2 = '';
+  for (let i = 0; i < 4; i += 1) {
+    part1 += alphabet[randomBytes[i] % alphabet.length];
+    part2 += alphabet[randomBytes[i + 4] % alphabet.length];
+  }
+  return `ROAM-${part1}-${part2}`;
 };
 
 export const normalizeTripCode = (raw = '') =>
@@ -155,7 +164,7 @@ export const signInWithGoogleAccount = async () => {
   const { auth } = getServices();
   if (!auth) {
     throw new Error(
-      'Firebase config not added yet — paste your free keys into src/utils/cloudSync.js.'
+      'Cloud sign-in is not configured in this environment. Set VITE_FIREBASE_* environment variables.'
     );
   }
   try {
@@ -172,7 +181,7 @@ export const signInWithEmailAccount = async (email, password) => {
   const { auth } = getServices();
   if (!auth) {
     throw new Error(
-      'Firebase config not added yet — paste your free keys into src/utils/cloudSync.js.'
+      'Cloud sign-in is not configured in this environment. Set VITE_FIREBASE_* environment variables.'
     );
   }
   try {
@@ -187,7 +196,7 @@ export const signUpWithEmailAccount = async (displayName, email, password) => {
   const { auth } = getServices();
   if (!auth) {
     throw new Error(
-      'Firebase config not added yet — paste your free keys into src/utils/cloudSync.js.'
+      'Cloud sign-in is not configured in this environment. Set VITE_FIREBASE_* environment variables.'
     );
   }
   try {
@@ -206,7 +215,7 @@ export const signUpWithEmailAccount = async (displayName, email, password) => {
 export const sendEmailPasswordReset = async (email) => {
   const { auth } = getServices();
   if (!auth) {
-    throw new Error('Firebase config not added yet.');
+    throw new Error('Cloud sign-in is not configured yet.');
   }
   if (!email || !email.trim()) {
     throw new Error('Enter your email address first to receive a password reset link.');
@@ -346,7 +355,7 @@ export const joinSharedCloudTrip = async (user, rawCode) => {
   if (!db || !user) throw new Error('Please sign in first.');
 
   const tripId = normalizeTripCode(rawCode);
-  if (!tripId) throw new Error('Please enter a valid Trip Invite Code (e.g., ROAM-7K2P).');
+  if (!tripId) throw new Error('Please enter a valid Trip Invite Code (e.g., ROAM-7K2P-9M4X).');
 
   const tripRef = doc(db, 'trips', tripId);
   const snap = await getDoc(tripRef);

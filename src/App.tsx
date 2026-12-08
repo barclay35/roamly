@@ -8,6 +8,7 @@
 // ============================================================================
 
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { Analytics } from '@vercel/analytics/react';
 import {
   Compass,
   MapPin,
@@ -2560,6 +2561,7 @@ export default function App() {
   return (
     <AppErrorBoundary>
       <RoamlyMain />
+      <Analytics />
     </AppErrorBoundary>
   );
 }
