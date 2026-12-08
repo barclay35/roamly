@@ -1,3 +1,4 @@
+export { TravelerProfileQuizModal, GroupCollaboratorsModal } from './ProfileAndGroupModals';
 export function ItineraryActivityModal({
   isOpen,
   onClose,
